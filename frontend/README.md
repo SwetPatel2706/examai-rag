@@ -59,8 +59,7 @@ npm run lint
 
 Uses [Oxlint](https://oxc.rs/docs/guide/usage/linter.html) for fast static checks.
 
-> Automated test suite: Vitest + Testing Library, **124 tests** across 21 files
-> (`npm run test`). Run `npm run lint`, `npm run build`, and `npm run test` as
+> Automated test suite: Vitest + Testing Library (`npm run test`). Run `npm run lint`, `npm run build`, and `npm run test` as
 > your verification gate before handing off changes.
 
 ## Architecture overview

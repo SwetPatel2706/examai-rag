@@ -22,11 +22,11 @@ Architecture and behavior conventions live in `agents.md` (root),
 
   ```bash
   python3.14 -m venv backend/venv
-  backend/venv/bin/pip install -r backend/requirements.txt
+  backend/venv/bin/pip install -r backend/requirements-dev.txt
   ```
 
   (Equivalently, from inside `backend/`: `python3.14 -m venv venv` then
-  `./venv/bin/pip install -r requirements.txt`.)
+  `./venv/bin/pip install -r requirements-dev.txt`.)
 - Backend env: copy `backend/.env.example` → `backend/.env.local` and fill in
   real Supabase / Qdrant / Gemini values. The backend reads `.env.local` from
   its working directory — run all backend commands from `backend/`.
@@ -50,7 +50,7 @@ npm run dev
 ## Backend one-time setup (all from `backend/`)
 
 ```bash
-./venv/bin/pip install -r requirements.txt     # install/refresh deps
+./venv/bin/pip install -r requirements-dev.txt # install/refresh deps
 ./venv/bin/alembic upgrade head                # apply Postgres migrations (again after every pull)
 ./venv/bin/python -m app.seed                  # seed demo users (incl. admin)/subjects/quizzes
 # optional — for RAG Chat and Flashcard generation:
@@ -62,13 +62,30 @@ npm run dev
 
 ```bash
 cd backend
-./venv/bin/pip install -r requirements-dev.txt   # test-only deps (reportlab, …)
-./venv/bin/pytest          # full suite — offline, 155 tests pass (no external services)
+./venv/bin/pytest          # full suite, offline (no external services)
 ./venv/bin/pytest tests/test_smoke.py -q   # single file
 ```
 
 Frontend: `npm run lint` (oxlint), `npm run build`, and `npm test` (Vitest +
-Testing Library, 124 tests).
+Testing Library). CI runs all of these on every pull request.
+
+The migration tests need a throwaway Postgres and are skipped without one:
+
+```bash
+docker run --rm -d -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD=test postgres:17-alpine
+TEST_POSTGRES_URL=postgresql://postgres:test@127.0.0.1:55432/postgres ./venv/bin/pytest tests/test_migrations.py
+```
+
+## Deployment (Render)
+
+`render.yaml` defines the API (Docker image from `backend/Dockerfile`) and the
+web app (static site). Create a Blueprint from it in the Render dashboard and
+enter the values it asks for. `CORS_ORIGINS` is the web app's URL and
+`VITE_API_BASE_URL` the API's.
+
+Before deploying a version with new migrations, run `./venv/bin/alembic upgrade
+head` against the production database. After a change to the chunker or embedding
+model, run `./venv/bin/python -m app.reindex`.
 
 ## Demo logins
 

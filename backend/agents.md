@@ -12,8 +12,9 @@ FastAPI. Routes are thin (HTTP only); logic lives in `app/services/`.
   `.venv/` — it is a stale partial duplicate missing the parser libraries
   (pypdf, python-pptx, python-docx, reportlab, …). On a clean checkout, create
   and provision it once from `backend/`: `python3.14 -m venv venv` then
-  `./venv/bin/pip install -r requirements.txt`.
-- Install deps: `./venv/bin/pip install -r requirements.txt`
+  `./venv/bin/pip install -r requirements-dev.txt`.
+- Dependencies are pinned: `requirements.txt` for the server,
+  `requirements-dev.txt` adds what the tests need.
 - Config: `app/config.py` (pydantic-settings) loads `.env.local` **from the
   current working directory**. Always run uvicorn/alembic/seed/pytest from
   `backend/`, never from the repo root. Template: `.env.example`; real values
@@ -25,8 +26,11 @@ FastAPI. Routes are thin (HTTP only); logic lives in `app/services/`.
   synthetic material content so Chat/Flashcards resolve real citations (needs
   Qdrant reachable + downloads `all-MiniLM-L6-v2` on first use).
 - Provision the Qdrant collection: `./venv/bin/python -m app.provision_qdrant`
-- Tests: `./venv/bin/pytest` from `backend/` — **offline, 155 tests pass
-  (~3 s)**, no external services required. Single file:
+- Re-index materials after changing the chunker or embedding model:
+  `./venv/bin/python -m app.reindex`
+- Tests: `./venv/bin/pytest` from `backend/` — **offline**, no external services
+  or `.env.local` required. `tests/test_migrations.py` is skipped without
+  `TEST_POSTGRES_URL` (a throwaway local Postgres, which it wipes). Single file:
   `./venv/bin/pytest tests/test_smoke.py -q`.
 - No project-level Python linter/typecheck config; `pytest` is the gate.
   The `.vscode/settings.json` interpreter is pinned to `backend/venv/bin/python`
@@ -41,6 +45,7 @@ backend/
     auth/
       dependencies.py          # get_current_user, require_role("teacher")
       supabase_client.py
+      rate_limits.py
     db/
       session.py                # SQLAlchemy engine/session
       base.py
@@ -79,7 +84,8 @@ backend/
         citation.py              # resolves chunk -> teacher/material metadata
         chat_service.py
       quiz/
-        manual_service.py
+        manual_service.py        # authoring; a started quiz is frozen
+        session_service.py       # start, autosave, time limit
         ai_generate_service.py
         grading_service.py
       flashcards/
@@ -87,17 +93,19 @@ backend/
       analytics/
         quiz_analytics.py        # per-quiz: heatmap, grade distribution
         student_progress.py      # cross-quiz, per-student roster + at-risk
+      content_transfer_service.py  # a leaving teacher's materials and quizzes
     utils/
+      logging.py                 # request ID on every app.* log line
       qdrant_client.py
       gemini_client.py
-      retry.py                   # error-aware structured-output retry helper
-                                 # (generate_json_with_retry + error_aware_retry_prompt)
-                                 # shared by chat, quiz, and flashcard services
+      retry.py                   # generate_json_with_retry: every Gemini call
+                                 # of chat, quiz and flashcards goes through it
 ```
 
 ## Data model (SQL, Supabase/Postgres)
 ```sql
-users (id, email, role, name, created_at)             -- role: student|teacher|admin
+users (id, email, role, name, created_at)
+-- role: student|teacher|admin (CHECK); email is stored in lower case (CHECK)
 
 subjects (id, name)
 subject_teachers (subject_id, teacher_id)               -- many-to-many
@@ -117,7 +125,8 @@ student_subjects (
 materials (
   id, subject_id, teacher_id,
   filename, file_type, storage_path,
-  status,            -- 'processing' | 'ready' | 'failed'
+  status,            -- 'processing' | 'ready' | 'failed' | 'deleting'
+  processing_started_at,  -- 'processing' for over 15 min = stalled, can retry
   uploaded_at
 )
 -- students never write here; teacher-owned only
@@ -132,6 +141,10 @@ quiz_questions (
   id, quiz_id, question_text, options JSONB,
   correct_option, topic_tag, difficulty,
   position           -- authored order; always read questions by it
+)
+quiz_sessions (
+  quiz_id, student_id,   -- PK; one per student, created by "start"
+  answers JSONB, started_at
 )
 quiz_attempts (
   id, quiz_id, student_id,
@@ -148,6 +161,10 @@ flashcards (
   position           -- generated order; rating a card must not move it
 )
 ```
+`materials.teacher_id` and `quizzes.teacher_id` are ON DELETE RESTRICT: deleting a
+teacher must never delete students' results with the quizzes. An admin first moves
+the content to another teacher (`POST /api/admin/users/{id}/transfer-content`).
+
 `student_material_selection` is deliberately NOT a table — it's a request-time
 payload (`material_ids: []`) sent fresh with each chat/flashcard-gen call, not
 persisted as a default. This keeps "adjustable per session" true at the data
@@ -176,16 +193,17 @@ per-run wipe/recreate. Every point payload:
   "chunk_index": 3,
   "source_locator": {
     "type": "page|slide|paragraph|table",
-    "value": 4
+    "value": 4,
+    "end": 5            // only when the chunk runs on into a later one
   }
 }
 ```
 `source_locator` is stable, ingestion-time metadata (e.g. `{"type": "page",
 "value": 4}` for PDFs, `{"type": "slide", "value": 2}` for PPTX).
 Phase 3 uses it for citations so a student can identify exactly which page or
-slide the answer came from.  Denormalizing `teacher_name`/`filename` into the
-payload is deliberate — citation resolution reads straight off the Qdrant hit,
-no Postgres round-trip per chunk.
+slide the answer came from. `teacher_name`/`filename` in the payload are as of
+ingestion; citations use the current values, which `authorize_materials` reads
+from Postgres in its one query per request.
 
 ## Retrieval filter (apply pre-query authorization before building the filter)
 
@@ -227,24 +245,30 @@ Client config: full `https://` scheme, `timeout=60` (free-tier cold start),
 ## RAG chat flow
 1. Frontend sends `{subject_id, selected_material_ids[], question}`
 2. Validate `selected_material_ids` against `subject_id` in Postgres (see above)
-3. Embed question → `query_points()` filtered by both `subject_id` and `material_id IN authorized_ids`, top_k=3-5
+3. Embed question → `query_points()` filtered by both `subject_id` and `material_id IN authorized_ids`, top_k=`RAG_TOP_K`
+   (8 chunks of up to 180 words)
 4. Build numbered context from retrieved chunks, call Gemini
 5. Parse response, map each `[1]`/`[2]` marker back to its source chunk's
    payload → attach `{teacher_name, material_filename, material_id, source_locator}`
-6. Return `{answer_text, citations: [...]}`  — this is the contract the
+6. Return `{answer_text, citations: [...], grounded}` (`grounded` is false when
+   nothing was cited, and the chat says so)  — this is the contract the
    frontend assumes; missing attribution on any citation is a bug, not a
    cosmetic gap (it's the mechanism that lets a student find the right
    teacher to ask).
 
 ## Ingestion (validated from practice projects — port, don't rediscover)
 - Common intermediate format across parsers: `{"text": str, "metadata": {...}}`
-- PDF: word-level sliding window, 400 words / 50 overlap
+- **The embedding model reads only 256 tokens** and silently ignores the rest, so
+  no chunk may exceed that. `chunker.py` enforces 180 words *and* the token count
+  (formulas and code use several tokens per word).
+- PDF: sliding window within a page, 180 words / 40 overlap
 - PPTX: multi-slide window (2 slides, 1-slide overlap) — better generation
-  quality than per-slide even at equal hit-rate
+  quality than per-slide even at equal hit-rate. A pair that is too long for the
+  model is split by slide
 - PPTX reading-order bug: `python-pptx` shape iteration ≠ visual reading
   order — sort shapes by `(top, left)` before chunking, always
 - DOCX: the same word window, spanning paragraphs; the locator is the paragraph
-  (or table) the window starts in. DOCX and PPTX tables are read too.
+  (or table) the window starts in, up to the one it ends in. DOCX and PPTX tables are read too.
 - A failed upload keeps its source file so the owner can Retry. An unreadable or
   text-free file returns 422 with the reason (`UnreadableMaterialError`).
 - Sparse/title-only slides: prepend title to body or they lose meaning
@@ -276,6 +300,11 @@ Client config: full `https://` scheme, `timeout=60` (free-tier cold start),
     raw model reply is logged to the `app.llm_debug` logger, truncated at
     2 000 characters. The prompt, the user's question, and source-material
     excerpts are never logged.
+- Temporary failures (overload, timeout, a rate limit of up to 5 s) are retried
+  once with the same prompt; a longer rate limit is a 503 "busy"; anything else
+  fails at once. Every failure is logged, without the prompt or the answer.
+- `authorize_materials` ends the transaction, so no database connection is held
+  while Qdrant and Gemini work. Do not query between it and the reply.
 - Known JSON failure modes to guard against: markdown code fences, trailing
   prose, wrong field types (`"0"` vs `0`), short option lists.
 
@@ -291,6 +320,15 @@ Both paths produce `quiz_questions` rows; `source` field just tags provenance.
 All students in a subject take the same published quiz — no per-student quiz
 generation in Phase 1–3 (explicit v2 scope, do not build early).
 
+## Taking a quiz
+`GET /api/quizzes/{id}` shows a student the topic, question count and time limit
+but no questions. `POST …/start` creates the `quiz_sessions` row and returns the
+questions; calling it again resumes, with the saved answers and `seconds_left`
+(null = untimed). `PATCH …/session` autosaves. `POST /api/quiz-attempts` needs a
+session; after the time limit (plus 30 s for slow connections) it grades the saved
+answers and ignores the submitted ones. One attempt per student.
+Once any student has started a quiz, its author can no longer edit or delete it.
+
 ## Analytics — two distinct services, don't merge
 - `quiz_analytics.py` — per-quiz: question accuracy heatmap, grade
   distribution, weak topics, scoped to one quiz's attempts
@@ -303,8 +341,7 @@ do not build even though it appeared in a Stitch export.
 
 ## Auth
 Supabase-backed, role stored on the user record (`student` | `teacher` |
-`admin` — free `String`, no CHECK constraint, so no migration gates new
-values). Gate routes/services with `require_teacher` / `require_student` /
+`admin`, enforced by a CHECK constraint: a new role needs a migration). Gate routes/services with `require_teacher` / `require_student` /
 `require_admin` from `app/auth/dependencies.py`. Admin endpoints live in
 `app/routes/admin.py` (`/api/admin/*`): user CRUD provisions both the
 Supabase Auth account and the local profile (same UUID, mirroring

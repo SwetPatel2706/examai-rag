@@ -12,8 +12,7 @@ this file only covers structure, routing, and state behavior.
 - `npm run dev` → Vite dev server with HMR on http://localhost:5173.
 - `npm run lint` → oxlint static checks.
 - `npm run build` → production build into `dist/`; `npm run preview` serves it.
-- `npm run test` → Vitest + Testing Library suite (mocked fetch, jsdom), 124
-  tests across 21 files. Run `npm run lint` + `npm run build` + `npm run test` for the full
+- `npm run test` → Vitest + Testing Library suite (mocked fetch, jsdom). Run `npm run lint` + `npm run build` + `npm run test` for the full
   gate; plus a manual browser pass against a live backend.
 - The Vite dev server has **no proxy**: the app calls the API directly at
   `VITE_API_BASE_URL` (default `http://localhost:8000`, set in
@@ -52,7 +51,10 @@ drill-down into per-student detail) are two distinct screens — do not merge.
      checkboxes, adjustable per-session (not a one-time setup)
 5. Available Quizzes — list/cards, teacher-authored only. No student-facing
    "generate your own quiz" entry point in Phase 1–3.
-6. Quiz-taking screen
+6. Quiz-taking screen — a start page first (question count, time limit, one
+   attempt), because starting is what runs the clock. A started quiz resumes
+   directly with its saved answers. Answers are kept as option *text* and saved by
+   `useAutosave`; the server keeps the real time, the page only counts down
 7. Quiz Results (own) — own score, own weak topics only, no classmate data
 8. Flashcard Decks — list of decks, "Generate New Deck" reuses the same
    grouped-by-teacher material-selection UI pattern as the Chat scope panel
@@ -77,7 +79,9 @@ drill-down into per-student detail) are two distinct screens — do not merge.
 
 ## Screens (admin)
 1. Users (`/admin/users`) — list/search/filter teachers and students; create
-   (teacher/student only), edit, and delete. Backed by `/api/admin/users*`.
+   (teacher/student only), edit, and delete. Deleting a teacher who owns materials
+   or quizzes first asks who takes them over (`TransferContentDialog`). Backed by
+   `/api/admin/users*`.
 2. Subjects (`/admin/subjects`) — list, create, rename, and delete subjects.
    Backed by `/api/admin/subjects*`.
 3. Membership (`/admin/membership`) — assign/unassign teachers and
@@ -106,11 +110,15 @@ each `POST /api/auth/refresh`), and the access token lives in memory only —
 401, the API client tries exactly one silent refresh then replays the request
 once before falling back to the login redirect (`src/api/client.js`).
 
+Every route's page sits in an `ErrorBoundary`, so a crash shows a message and the
+navigation keeps working. Icon spans hold their ligature name as text: give them
+`aria-hidden="true"`, and an icon-only button an `aria-label`.
+
 ## API integration conventions
 - `src/api/` — one file per backend resource (materials, subjects, chat,
   quizzes, flashcards), thin wrappers, no business logic in the frontend.
 - Citation objects from chat responses must always carry `{teacher_name,
-  material_filename, material_id}` — if the backend ever omits one, treat it
+  material_filename, material_id}`; the names are the current ones — if the backend ever omits one, treat it
   as a bug, not an optional field.
 - Material scope selections are sent as part of each chat request payload
   (list of `material_id`s), not persisted as a user setting.

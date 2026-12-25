@@ -10,7 +10,7 @@ This is the FastAPI backend for the ExamAI application.
 > from `backend/`:
 > ```bash
 > python3.14 -m venv venv
-> ./venv/bin/pip install -r requirements.txt
+> ./venv/bin/pip install -r requirements-dev.txt
 > ```
 > `app/config.py` reads `.env.local` from the current working directory, which
 > is why you must always run from `backend/`.
@@ -21,9 +21,9 @@ This is the FastAPI backend for the ExamAI application.
 Ensure you have Python 3.14 installed and the virtual environment set up.
 
 ### 2. Install Dependencies
-Activate the virtual environment or run from the backend directory:
+From the backend directory (`requirements.txt` alone is enough to run the server):
 ```bash
-./venv/bin/pip install -r requirements.txt
+./venv/bin/pip install -r requirements-dev.txt
 ```
 
 ### 3. Local Environment Variables
@@ -51,9 +51,7 @@ The server will be available at: [http://localhost:8000](http://localhost:8000)
 API docs can be accessed at: [http://localhost:8000/docs](http://localhost:8000/docs)
 
 ### 7. Run Tests
-Install the dev/test extras, then run the test suite:
 ```bash
-./venv/bin/pip install -r requirements-dev.txt   # test-only deps (reportlab, …)
 ./venv/bin/pytest
 ```
 
@@ -109,7 +107,8 @@ screens render immediately.
 The admin console (`/api/admin/*`, UI at `/admin/users`, `/admin/subjects`,
 `/admin/membership`) manages teachers/students (create/edit/delete,
 `teacher`/`student` roles only — admins cannot create other admins), subject
-CRUD, and membership (assign/unassign teachers, enroll/unenroll students, plus
+CRUD, handing a teacher's content over to another teacher (required before that
+teacher can be deleted), and membership (assign/unassign teachers, enroll/unenroll students, plus
 per-user subjects and per-subject member rosters). All endpoints require the
 `admin` role via `require_admin`.
 
@@ -132,7 +131,7 @@ Then verify:
 3. The material response does not expose `storage_path`.
 4. A student can list/read authorized materials but receives `403` for an
    un-enrolled subject and cannot upload or delete materials.
-5. The owning teacher can retry a failed material and delete it; a co-teacher
+5. The owning teacher can retry a failed or interrupted material and delete it; a co-teacher
    can view a material but cannot edit, retry, or delete another teacher's
    material.
 6. Uploading an unsupported extension or a file over 25 MiB is rejected.
@@ -141,6 +140,14 @@ To provision the Qdrant collection before the first upload, run:
 
 ```bash
 ./venv/bin/python -m app.provision_qdrant
+```
+
+After changing the chunker or the embedding model, rebuild the vectors of the
+existing materials from their stored files. Materials stay usable meanwhile, and
+the command can be repeated:
+
+```bash
+./venv/bin/python -m app.reindex
 ```
 
 The source file remains in the private Supabase Storage bucket. Qdrant payloads
@@ -158,16 +165,19 @@ use a teacher account (`teacher1@examai.com`) to verify:
    a `correct_option` that must match one of its `options`).
 2. `POST /api/quiz/generate` with a `subject_id`, ready `material_ids`, and
    `topic` returns a draft question set **without inserting** it; malformed AI
-   output is retried once then rejected with a 502.
+   output is retried once then rejected with a 502 (503 when Gemini is rate
+   limited).
 3. `POST /api/quizzes/{quiz_id}/publish` transitions `draft` → `published`;
    publishing again is idempotent.
 4. A student account sees only published quizzes for enrolled subjects, and
-   `GET /api/quizzes/{quiz_id}` never includes `correct_option` in the
-   student response.
-5. `POST /api/quiz-attempts` with `{quiz_id, answers}` grades server-side
+   `GET /api/quizzes/{quiz_id}` shows them no questions, only the count.
+   `POST /api/quizzes/{quiz_id}/start` returns the questions, never with
+   `correct_option`, and starts the time limit; a second call resumes with the
+   answers saved through `PATCH /api/quizzes/{quiz_id}/session`.
+5. `POST /api/quiz-attempts` is a 409 before the start. With `{quiz_id, answers}` grades server-side
    (score, per-question feedback, weak topics); retrying the same payload
    returns the same attempt (200, no duplicate row).
-6. After the first attempt, the teacher's `PATCH`/`DELETE` on that quiz return
+6. After the first student has started, the teacher's `PATCH`/`DELETE` on that quiz return
    409 (immutability guard).
 
 # Phase 5 manual verification (Teacher Analytics and Student Progress)

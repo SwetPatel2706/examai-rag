@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import get_current_user, require_student, require_teacher
+from app.auth.rate_limits import limit_teacher_generation
 from app.db.session import get_db
 from app.models.quiz import Quiz
 from app.models.user import User
@@ -161,7 +162,7 @@ def publish_quiz_route(
 @router.post("/quiz/generate", response_model=StandardResponse)
 def generate_quiz_draft(
     request: QuizGenerateRequest,
-    current_user: User = Depends(require_teacher),
+    current_user: User = Depends(limit_teacher_generation),
     db: Session = Depends(get_db),
 ):
     """Generate a draft question set from ready materials for review. Nothing

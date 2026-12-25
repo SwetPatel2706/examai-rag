@@ -102,6 +102,17 @@ class Settings(BaseSettings):
                 )
         return val
 
+    # Only read by ``python -m app.seed``. No default: see resolve_seed_password.
+    SEED_PASSWORD: str | None = None
+
+    # ── Rate limits (counted in memory, per API process) ───────────────────
+    RATE_LIMIT_CHAT_PER_MINUTE: int = Field(default=15, ge=1)
+    RATE_LIMIT_GENERATION_PER_HOUR: int = Field(default=30, ge=1)
+    # Failed logins allowed per e-mail address in five minutes, and all login
+    # calls per client IP (a whole classroom can share one).
+    RATE_LIMIT_LOGIN_FAILURES: int = Field(default=10, ge=1)
+    RATE_LIMIT_LOGIN_PER_IP: int = Field(default=200, ge=1)
+
     # ── Qdrant ────────────────────────────────────────────────────────────
     QDRANT_URL: str
     QDRANT_API_KEY: str

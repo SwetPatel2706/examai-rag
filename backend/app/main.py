@@ -22,6 +22,7 @@ from app.routes import (
     subjects,
 )
 from app.schemas.common import StandardResponse
+from app.utils.body_limit import BodySizeLimitMiddleware
 
 
 def _configure_logging() -> None:
@@ -57,6 +58,11 @@ app = FastAPI(
     redoc_url="/redoc",
     lifespan=lifespan,
 )
+
+# Registered first, so it is the innermost: its 413s still get a request ID and
+# CORS headers from the middleware below.
+app.add_middleware(BodySizeLimitMiddleware)
+
 
 @app.middleware("http")
 async def add_request_id_and_timing(request: Request, call_next):

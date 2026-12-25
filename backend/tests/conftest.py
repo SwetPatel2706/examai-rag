@@ -4,8 +4,27 @@ The in-memory SQLite DB setup and the ``get_db``/``get_current_user``
 dependency overrides are intentionally *not* here: each test module manages
 its own ``ctx`` fixture so overrides never leak across modules.
 """
+import os
 import uuid
 
+# Set before anything imports app.config: environment variables win over
+# .env.local, so the suite runs without one and can never reach live services.
+os.environ.update({
+    "APP_ENV": "test",
+    "SUPABASE_URL": "http://localhost:54321",
+    "SUPABASE_ANON_KEY": "test-anon-key",
+    "SUPABASE_SERVICE_ROLE_KEY": "test-service-role-key",
+    "DATABASE_URL": "postgresql://test:test@localhost/test",
+    "SUPABASE_STORAGE_BUCKET": "test-bucket",
+    "QDRANT_URL": "http://localhost:6333",
+    "QDRANT_API_KEY": "test-api-key",
+    "GEMINI_API_KEY": "test-gemini-key",
+    "GEMINI_MODEL": "test-model",
+    "CORS_ORIGINS": "http://localhost:5173",
+    "SEED_PASSWORD": "",
+})
+
+import pytest
 from sqlalchemy import event
 from sqlalchemy.engine import Engine
 
@@ -15,6 +34,7 @@ from app.models.subject import Subject
 from app.models.user import User
 from app.main import app
 from app.auth.dependencies import get_current_user
+from app.auth.rate_limits import ALL_LIMITERS
 
 
 @event.listens_for(Engine, "connect")
@@ -23,6 +43,13 @@ def _enforce_sqlite_foreign_keys(dbapi_connection, _record):
     hid constraint failures that Postgres raises in production."""
     if type(dbapi_connection).__module__.startswith("sqlite3"):
         dbapi_connection.execute("PRAGMA foreign_keys=ON")
+
+
+@pytest.fixture(autouse=True)
+def _fresh_rate_limits():
+    """The counters are process-wide; one test must not use up another's."""
+    for limiter in ALL_LIMITERS:
+        limiter.reset()
 
 
 def mock_auth(user: User):

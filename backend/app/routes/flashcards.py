@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import require_student
+from app.auth.rate_limits import limit_student_generation
 from app.db.session import get_db
 from app.models.user import User
 from app.schemas.common import StandardResponse
@@ -23,7 +24,7 @@ def _deck_response(deck):
 
 
 @router.post("/flashcard-decks", response_model=StandardResponse, status_code=201)
-def generate_deck(request: FlashcardGenerationRequest, current_user: User = Depends(require_student), db: Session = Depends(get_db)):
+def generate_deck(request: FlashcardGenerationRequest, current_user: User = Depends(limit_student_generation), db: Session = Depends(get_db)):
     deck = FlashcardService().generate(db, current_user, request)
     return StandardResponse.ok(data=_deck_response(deck))
 

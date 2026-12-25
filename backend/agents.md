@@ -315,3 +315,12 @@ auth account it created, never one that already existed). The seed provisions
 A Supabase outage or rate limit is reported as 503, never as 401: the client
 treats 401 as "signed out". Logout always clears the refresh cookie, even with
 an expired token.
+
+Limits: chat, generation and login are rate limited (`app/auth/rate_limits.py`,
+in memory per process) and `BodySizeLimitMiddleware` rejects oversized bodies
+before they are parsed.
+
+Every table has row level security enabled with no policies, so Supabase's REST
+API exposes nothing; the API connects as the tables' owner, which RLS does not
+restrict. **Every new table needs `ENABLE ROW LEVEL SECURITY` in its
+migration** (`tests/test_migrations.py` checks this on a real Postgres).

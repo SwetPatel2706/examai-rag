@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.db.session import get_db
 from app.auth.dependencies import get_current_user
+from app.auth.rate_limits import check_login_allowed, record_login_failure
 from app.auth.supabase_client import (
     SupabaseRateLimitError,
     SupabaseUpstreamError,
@@ -59,16 +60,18 @@ def _clear_refresh_cookie(response: Response) -> None:
 
 
 @router.post("/login", response_model=StandardResponse)
-async def login(request_body: LoginRequest, response: Response, db: Session = Depends(get_db)):
+async def login(request: Request, request_body: LoginRequest, response: Response, db: Session = Depends(get_db)):
     """Log in a seeded user using email and password.
 
     The refresh token is delivered as an HttpOnly cookie and never returned
     to JavaScript as the primary storage channel; the access token stays in
     the JSON body for the Bearer header.
     """
+    check_login_allowed(request, request_body.email)
     try:
         auth_data = await supabase_auth.login(request_body.email, request_body.password)
     except ValueError as e:
+        record_login_failure(request_body.email)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=str(e)

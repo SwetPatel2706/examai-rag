@@ -72,9 +72,9 @@ Testing Library, 124 tests).
 
 ## Demo logins
 
-Seeded accounts use the password configured via `SEED_PASSWORD`; `Password123!`
-is only the non-production/local fallback when that variable is unset (see
-`backend/README.md` for the full table):
+Seeded accounts use the password you set as `SEED_PASSWORD` in
+`backend/.env.local`; there is no default (see `backend/README.md` for the full
+table):
 
 | Role | Email | Subjects |
 |---|---|---|

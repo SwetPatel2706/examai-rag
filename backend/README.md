@@ -80,10 +80,13 @@ retrieve from until real files are uploaded through `POST /api/materials`.
 
 The credentials below are for the configured development/demo Supabase project
 only; do not reuse them in a shared or production environment. Every seeded
-account uses the password configured in `SEED_PASSWORD`; `Password123!` is only
-the fallback for non-production/local environments where `SEED_PASSWORD` is
-unset. When `APP_ENV=production` the seeder refuses to run without
-`SEED_PASSWORD` explicitly set.
+account uses the password in `SEED_PASSWORD` (environment or `.env.local`). The
+seeder refuses to run without one, because these e-mail addresses are public.
+Accounts that already exist keep their password; to change it on all of them:
+
+```bash
+./venv/bin/python -m app.seed --reset-passwords
+```
 
 | Role | Email | Seeded access |
 |---|---|---|

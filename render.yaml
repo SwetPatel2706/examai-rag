@@ -1,8 +1,9 @@
 # Render Blueprint: the API (Docker) and the web app (static site).
 # Values marked sync: false are entered in the Render dashboard, never here.
 #
-# Migrations are not run automatically. Before deploying a version with new
-# files in backend/migrations/versions, run `alembic upgrade head`.
+# Neither migrations nor deploys run automatically, because new code fails on
+# an old schema. For a version with new files in backend/migrations/versions,
+# run `alembic upgrade head` first, then deploy both services by hand.
 services:
   - type: web
     name: examai-api
@@ -12,6 +13,7 @@ services:
     dockerContext: .
     # torch and the embedding model need more than the 512 MB of the smaller plans.
     plan: standard
+    autoDeployTrigger: "off"
     healthCheckPath: /health
     envVars:
       - key: APP_ENV
@@ -42,6 +44,7 @@ services:
   - type: web
     name: examai-web
     runtime: static
+    autoDeployTrigger: "off"
     rootDir: frontend
     buildCommand: npm ci && npm run build
     staticPublishPath: dist

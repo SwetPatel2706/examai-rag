@@ -27,6 +27,7 @@ from app.services import material_ingestion_service
 from app.services.flashcards import generate_service
 from app.services.ingestion import pipeline
 from app.services.rag import chat_service, retriever
+from app.services.rag.citation import inline_markers
 from app.utils.gemini_client import StructuredOutputError
 from app.utils.qdrant_client import QdrantStore
 from conftest import make_material, make_subject, make_user, mock_auth
@@ -249,6 +250,15 @@ def test_marker_only_in_the_text_still_yields_its_citation(school):
                       {"answer_text": "At 100 degrees [1]. See also arr[1] and [9].", "source_markers": []}).json()["data"]
     assert [c["marker"] for c in data["citations"]] == [1]
     assert data["grounded"] is True
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("Yes [1][2]. Also (see [3]).", [1, 2, 3]),
+    ("Index arr[1], `[1]`, dp = [1] * n, return [1], f([1]).", []),
+    ("```python\nx = foo([1])\n[2]\n``` as shown [3]", [3]),
+])
+def test_inline_markers_ignore_code(text, expected):
+    assert inline_markers(text) == expected
 
 
 def test_answer_without_any_source_is_flagged(school):

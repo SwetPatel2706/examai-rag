@@ -31,13 +31,23 @@ def limit_teacher_generation(user: User = Depends(require_teacher)) -> User:
     return user
 
 
-def check_login_allowed(request: Request, email: str) -> None:
-    """The IP is only as reliable as the proxy headers uvicorn trusts, so the
-    per-address failure count is what actually stops password guessing."""
+def _login_keys(request: Request, email: str) -> tuple[str, str, str]:
     client_ip = request.client.host if request.client else "unknown"
+    email = email.lower().strip()
+    return client_ip, f"{email} {client_ip}", email
+
+
+def check_login_allowed(request: Request, email: str) -> None:
+    """Failures count per e-mail and client together, so that a stranger's wrong
+    guesses do not lock the owner out. A client may be able to fake its IP
+    (it comes from a proxy header), hence the higher limit per e-mail alone."""
+    client_ip, pair, email = _login_keys(request, email)
     login_ip_limiter.hit(client_ip, settings.RATE_LIMIT_LOGIN_PER_IP)
-    login_failure_limiter.check(email.lower().strip(), settings.RATE_LIMIT_LOGIN_FAILURES)
+    login_failure_limiter.check(pair, settings.RATE_LIMIT_LOGIN_FAILURES)
+    login_failure_limiter.check(email, settings.RATE_LIMIT_LOGIN_FAILURES * 10)
 
 
-def record_login_failure(email: str) -> None:
-    login_failure_limiter.record(email.lower().strip())
+def record_login_failure(request: Request, email: str) -> None:
+    _, pair, email = _login_keys(request, email)
+    login_failure_limiter.record(pair)
+    login_failure_limiter.record(email)

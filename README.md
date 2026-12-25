@@ -83,8 +83,8 @@ web app (static site). Create a Blueprint from it in the Render dashboard and
 enter the values it asks for. `CORS_ORIGINS` is the web app's URL and
 `VITE_API_BASE_URL` the API's.
 
-Before deploying a version with new migrations, run `./venv/bin/alembic upgrade
-head` against the production database. After a change to the chunker or embedding
+Deploys are started by hand in the dashboard. Before deploying a version with new
+migrations, run `./venv/bin/alembic upgrade head` against the production database. After a change to the chunker or embedding
 model, run `./venv/bin/python -m app.reindex`.
 
 ## Demo logins

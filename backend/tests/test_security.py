@@ -157,6 +157,14 @@ def test_repeated_failed_logins_lock_that_address_only(client, monkeypatch):
     assert "Retry-After" in attempt("a@x.io").headers
     assert attempt("b@x.io").status_code == 401
 
+    # A stranger's guesses do not lock out the owner, up to a higher ceiling.
+    def attempt_from(ip):
+        elsewhere = TestClient(app, raise_server_exceptions=False, client=(ip, 1))
+        return elsewhere.post("/api/auth/login", json={"email": "a@x.io", "password": "guess"}).status_code
+
+    limit = settings.RATE_LIMIT_LOGIN_FAILURES * 10
+    assert [attempt_from(f"10.0.0.{i}") for i in range(limit - 1)] == [401] * (limit - 2) + [429]
+
 
 # ── Account constraints ───────────────────────────────────────────────────────
 

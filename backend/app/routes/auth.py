@@ -72,7 +72,7 @@ async def login(request: Request, request_body: LoginRequest, response: Response
     try:
         auth_data = await supabase_auth.login(request_body.email, request_body.password)
     except ValueError as e:
-        record_login_failure(request_body.email)
+        record_login_failure(request, request_body.email)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=str(e)

@@ -27,10 +27,11 @@ export default function TransferContentDialog({ teacher, content, thenDelete, on
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState(null);
 
+  const [search, setSearch] = useState('');
   const teachersApi = useApi(
-    () => listAdminUsers({ role: 'teacher', size: 100 }),
-    [],
-    { key: ['admin', 'users', 'transfer-targets'], staleMs: 30_000 }
+    () => listAdminUsers({ role: 'teacher', search: search || undefined, size: 100 }),
+    [search],
+    { key: ['admin', 'users', 'transfer-targets', search], staleMs: 30_000, keepPreviousData: true }
   );
   const targets = (teachersApi.data?.items || []).filter((t) => t.id !== teacher.id);
 
@@ -73,6 +74,18 @@ export default function TransferContentDialog({ teacher, content, thenDelete, on
                   </option>
                 ))}
               </select>
+            </Field>
+          )}
+          {/* The list holds 100 teachers at most. */}
+          {(search || teachersApi.data?.total > 100) && (
+            <Field label="Search teachers" htmlFor="transfer-search">
+              <input
+                id="transfer-search"
+                type="search"
+                value={search}
+                onChange={(e) => { setSearch(e.target.value); setTargetId(''); }}
+                className={INPUT_CLASS}
+              />
             </Field>
           )}
           <Field label="New owner" htmlFor="transfer-target">

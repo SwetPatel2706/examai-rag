@@ -16,6 +16,7 @@ export function useAutosave(value, save, { delayMs = 800, retryMs = 5000, should
   const timer = useRef(null);
   const busy = useRef(false);
   const stopped = useRef(false);
+  const unmounted = useRef(false);
   const options = useRef({});
 
   useEffect(() => {
@@ -38,8 +39,11 @@ export function useAutosave(value, save, { delayMs = 800, retryMs = 5000, should
       setStatus('failed');
     }
     busy.current = false;
-    if (latest.current !== saved.current) timer.current = setTimeout(flush, wait);
-    else setStatus('saved');
+    if (latest.current === saved.current) setStatus('saved');
+    // Once the page is left there is one last attempt and no retry: a late one
+    // could overwrite newer answers, or run after another user signed in.
+    else if (!unmounted.current) timer.current = setTimeout(flush, wait);
+    else if (!wait) flush();
   }, []);
 
   useEffect(() => {
@@ -52,10 +56,12 @@ export function useAutosave(value, save, { delayMs = 800, retryMs = 5000, should
 
   // A phone may never run the timer again once the page is hidden.
   useEffect(() => {
+    unmounted.current = false; // StrictMode runs this effect twice
     const onHide = () => { if (document.visibilityState === 'hidden') flush(); };
     document.addEventListener('visibilitychange', onHide);
     return () => {
       document.removeEventListener('visibilitychange', onHide);
+      unmounted.current = true;
       flush();
       clearTimeout(timer.current);
     };

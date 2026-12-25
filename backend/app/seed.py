@@ -256,9 +256,13 @@ async def seed_data(with_rag: bool = False, reset_passwords: bool = False):
         for i, mat in enumerate(MATERIALS):
             subject = subjects[mat["subject"]]
             teacher = users[mat["teacher"]]
-            material = db.query(Material).filter_by(
-                subject_id=subject.id, teacher_id=teacher.id, filename=mat["filename"]
-            ).first()
+            # Its own teacher first, but an admin may have transferred it.
+            material = (
+                db.query(Material)
+                .filter_by(subject_id=subject.id, filename=mat["filename"])
+                .order_by((Material.teacher_id == teacher.id).desc(), Material.uploaded_at)
+                .first()
+            )
             if not material:
                 material = Material(
                     subject_id=subject.id,
@@ -286,9 +290,12 @@ async def seed_data(with_rag: bool = False, reset_passwords: bool = False):
         for i, quiz_data in enumerate(QUIZZES):
             subject = subjects[quiz_data["subject"]]
             teacher = users[quiz_data["teacher"]]
-            quiz = db.query(Quiz).filter_by(
-                subject_id=subject.id, teacher_id=teacher.id, topic=quiz_data["topic"]
-            ).first()
+            quiz = (
+                db.query(Quiz)
+                .filter_by(subject_id=subject.id, topic=quiz_data["topic"])
+                .order_by((Quiz.teacher_id == teacher.id).desc(), Quiz.created_at)
+                .first()
+            )
             if not quiz:
                 quiz = Quiz(
                     subject_id=subject.id,

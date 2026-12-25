@@ -1,6 +1,7 @@
 """Regression tests for the December 2026 audit fixes."""
 import asyncio
 import json
+import types
 import uuid
 from io import BytesIO
 
@@ -462,7 +463,6 @@ def test_signed_url_downloads_under_the_original_name():
 
 def test_embedding_model_is_loaded_once_per_process(monkeypatch):
     import sys
-    import types
 
     loads = []
     fake = types.SimpleNamespace(SentenceTransformer=lambda name: loads.append(name) or object())
@@ -470,6 +470,26 @@ def test_embedding_model_is_loaded_once_per_process(monkeypatch):
     monkeypatch.setattr(embedder_module, "_models", {})
     models = {id(embedder_module.LocalEmbedder("m").model) for _ in range(3)}
     assert loads == ["m"] and len(models) == 1
+
+
+def test_counting_tokens_never_changes_the_tokenizer_the_model_uses(monkeypatch):
+    """Changing its truncation setting breaks encodings running in other threads."""
+    class Tokenizer:
+        def __init__(self):
+            self.truncation, self.changes = True, 0
+
+        def __call__(self, words, *, truncation, **_):
+            if truncation != self.truncation:
+                self.truncation, self.changes = truncation, self.changes + 1
+            return {"input_ids": [[1] * len(word) for word in words]}
+
+    model = types.SimpleNamespace(tokenizer=Tokenizer())
+    monkeypatch.setattr(embedder_module, "_models", {"m": model})
+    monkeypatch.setattr(embedder_module, "_counting_tokenizers", {})
+    embedder = embedder_module.LocalEmbedder("m")
+    assert embedder.token_counts(["ab", "c"]) == embedder.token_counts(["ab", "c"]) == [2, 1]
+    assert model.tokenizer.changes == 0
+    assert embedder_module._counting_tokenizers["m"].changes == 1
 
 
 # ── Parsing and chunking ──────────────────────────────────────────────────────

@@ -133,9 +133,10 @@ function QuizSession({ id, session: quiz }) {
     return () => clearInterval(timer);
   }, [deadline]);
 
-  // 409 means the quiz is over (submitted elsewhere, or out of time).
+  // Trying again cannot help when the server refuses, e.g. with 409 because the
+  // quiz is over (submitted elsewhere, or out of time).
   const { status: saveStatus, stop: stopSaving } = useAutosave(answers, (value) => saveQuizProgress(id, value), {
-    shouldRetry: (err) => err.status !== 409,
+    shouldRetry: (err) => !(err.status >= 400 && err.status < 500) || err.status === 408 || err.status === 429,
   });
 
   const submitQuiz = useCallback(async () => {

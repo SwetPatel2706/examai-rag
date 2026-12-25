@@ -40,9 +40,9 @@ class ChatService:
             validate=validate,
             retry_instruction="Include only the schema fields answer_text and source_markers.",
         )
-        # The model sometimes cites in the text and forgets the list. Unknown
-        # numbers in the text are left alone: "[5]" can be part of an answer.
-        citations = resolve_citations([*output.source_markers, *inline_markers(output.answer_text)], chunks)
+        # The model sometimes cites in the text and forgets the list. The text
+        # is only a fallback, because "[1]" can also be part of an answer.
+        citations = resolve_citations(output.source_markers or inline_markers(output.answer_text), chunks)
         return ChatResponse(answer_text=output.answer_text, citations=citations)
 
     @staticmethod

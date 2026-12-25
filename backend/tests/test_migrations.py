@@ -55,3 +55,17 @@ def test_every_table_has_row_level_security(database, config):
             "AND relkind IN ('r', 'p') AND NOT relrowsecurity"
         )).scalars().all()
     assert exposed == []
+
+
+def test_owner_reads_rows_that_other_roles_cannot(database, config):
+    """What the Supabase anon key would see, against what the API sees."""
+    command.upgrade(config, "head")
+    count = text("SELECT count(*) FROM subjects")
+    with database.connect() as connection:  # rolled back, role included
+        connection.execute(text("INSERT INTO subjects VALUES (gen_random_uuid(), 'S', now())"))
+        connection.execute(text("CREATE ROLE rls_probe"))
+        connection.execute(text("GRANT USAGE ON SCHEMA public TO rls_probe"))
+        connection.execute(text("GRANT SELECT ON subjects TO rls_probe"))
+        assert connection.execute(count).scalar() == 1
+        connection.execute(text("SET LOCAL ROLE rls_probe"))
+        assert connection.execute(count).scalar() == 0

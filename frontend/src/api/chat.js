@@ -16,6 +16,7 @@ export async function askQuestion({ subjectId, selectedMaterialIds, question }) 
   });
   return {
     answerText: data.answer_text,
+    grounded: data.grounded ?? true,
     citations: (data.citations || []).map((c) => ({
       num: c.marker,
       teacherName: c.teacher_name,

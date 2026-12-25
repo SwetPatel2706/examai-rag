@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.models.user import User
 from app.schemas.chat import ChatLLMOutput, ChatResponse
-from app.services.rag.citation import resolve_citations
+from app.services.rag.citation import inline_markers, resolve_citations
 from app.services.rag.retriever import MaterialRetriever, build_context
 from app.utils.gemini_client import GeminiClient, StructuredOutputError
 from app.utils.retry import generate_json_with_retry
@@ -40,12 +40,17 @@ class ChatService:
             validate=validate,
             retry_instruction="Include only the schema fields answer_text and source_markers.",
         )
-        citations = resolve_citations(output.source_markers, chunks)
+        # The model sometimes cites in the text and forgets the list. Unknown
+        # numbers in the text are left alone: "[5]" can be part of an answer.
+        citations = resolve_citations([*output.source_markers, *inline_markers(output.answer_text)], chunks)
         return ChatResponse(answer_text=output.answer_text, citations=citations)
 
     @staticmethod
     def _prompt(question: str, context: str) -> str:
         return ("Answer the student's question using only the supplied context. "
                 "If the context is insufficient, say so clearly. Every factual claim "
-                "must be supported by one or more source_markers. Return JSON matching "
+                "must be supported by one or more sources: write the source number in the "
+                "text after the claim, like [1], and list every number used in "
+                "source_markers. Leave source_markers empty only when the context does "
+                "not contain the answer. Return JSON matching "
                 "the requested schema.\n\nQUESTION:\n" + question + "\n\nCONTEXT:\n" + context)

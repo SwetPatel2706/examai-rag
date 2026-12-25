@@ -33,7 +33,7 @@ class UnreadableMaterialError(ValueError):
     extractable text). The message is safe to show to the teacher."""
 
 
-def _parse_and_chunk(file_type: str, data: bytes):
+def _parse_and_chunk(file_type: str, data: bytes, token_counts):
     try:
         documents = PARSERS[file_type](data)
     except RuntimeError:
@@ -42,7 +42,7 @@ def _parse_and_chunk(file_type: str, data: bytes):
         raise UnreadableMaterialError(
             "The file could not be read. It may be corrupted or password-protected."
         ) from exc
-    chunks = chunk_documents(documents, file_type=file_type)
+    chunks = chunk_documents(documents, file_type=file_type, token_counts=token_counts)
     if not chunks:
         raise UnreadableMaterialError(
             "The file contains no extractable text. Scanned documents need OCR before uploading."
@@ -70,7 +70,10 @@ class IngestionPipeline:
             raise RuntimeError("Ingestion worker is stale or material is deleting")
         return material
 
-    def process(self, db: Session, material_id: UUID, data: bytes, *, version: int) -> Material:
+    def process(self, db: Session, material_id: UUID, data: bytes, *, version: int, mark_failed: bool = True) -> Material:
+        """Parse, chunk, embed and store one material, then mark it ready.
+        ``mark_failed=False`` leaves the status alone on an error, for
+        re-indexing a material that is already usable."""
         file_type = self._guard(db, material_id, version).file_type
         # Release the row lock: parsing and embedding can take a minute, and
         # a delete request must not wait for them. Ownership of this version
@@ -78,7 +81,7 @@ class IngestionPipeline:
         db.commit()
         stage = "parser"
         try:
-            chunks = _parse_and_chunk(file_type, data)
+            chunks = _parse_and_chunk(file_type, data, self.embedder.token_counts)
             stage = "embedding"
             vectors = self.embedder.embed([chunk.text for chunk in chunks])
             self.qdrant.ensure_collection(len(vectors[0]))
@@ -126,6 +129,8 @@ class IngestionPipeline:
             # The failure may have come from the database itself; clear the
             # aborted transaction or the status update below would fail too.
             db.rollback()
+            if not mark_failed:
+                raise
             # Conditional failure update — only mark failed if version still
             # matches and the row hasn't been moved to deleting.
             db.execute(

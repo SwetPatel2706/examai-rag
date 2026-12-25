@@ -6,8 +6,9 @@ export function formatDate(iso, { withYear = false } = {}) {
   return `${months[d.getMonth()]} ${d.getDate()}${withYear ? `, ${d.getFullYear()}` : ''}`;
 }
 
-/** Human label for a citation's source_locator, e.g. "Page 3". */
+/** Human label for a citation's source_locator, e.g. "Page 3" or "Slides 3–4". */
 export function formatLocator(locator) {
   if (!locator?.type || locator.value === null || locator.value === undefined) return null;
-  return `${locator.type.charAt(0).toUpperCase()}${locator.type.slice(1)} ${locator.value}`;
+  const type = `${locator.type.charAt(0).toUpperCase()}${locator.type.slice(1)}`;
+  return locator.end ? `${type}s ${locator.value}–${locator.end}` : `${type} ${locator.value}`;
 }

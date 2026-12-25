@@ -29,5 +29,11 @@ class LocalEmbedder:
     def dimension(self) -> int:
         return int(self.model.get_sentence_embedding_dimension())
 
+    def token_counts(self, words: list[str]) -> list[int]:
+        """Model tokens per word. The tokenizer splits on whitespace first, so
+        these add up to the length of the joined text."""
+        encoded = self.model.tokenizer(words, add_special_tokens=False, truncation=False, verbose=False)
+        return [len(ids) for ids in encoded["input_ids"]]
+
     def embed(self, texts: list[str]) -> list[list[float]]:
         return self.model.encode(texts, normalize_embeddings=True).tolist()

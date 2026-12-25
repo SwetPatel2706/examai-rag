@@ -1,5 +1,16 @@
+import re
+
 from app.schemas.chat import Citation
 from app.services.rag.retriever import RetrievedChunk
+
+
+# "[1]" or "[1][2]", but not an array index such as "arr[1]".
+_INLINE_MARKERS = re.compile(r"(?<![\w\]])(?:\[\d+\])+")
+
+
+def inline_markers(answer_text: str) -> list[int]:
+    """Source numbers the answer cites in its text."""
+    return [int(n) for run in _INLINE_MARKERS.findall(answer_text) for n in re.findall(r"\d+", run)]
 
 
 def resolve_citations(markers: list[int], chunks: list[RetrievedChunk]) -> list[Citation]:

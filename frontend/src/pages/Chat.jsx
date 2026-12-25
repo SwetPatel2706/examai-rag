@@ -131,7 +131,7 @@ export default function Chat() {
         question: q,
       });
       if (currentEpoch !== epochRef.current) return;
-      setMessages((prev) => [...prev, { id: `a-${Date.now()}`, role: 'assistant', text: response.answerText, citations: response.citations }]);
+      setMessages((prev) => [...prev, { id: `a-${Date.now()}`, role: 'assistant', text: response.answerText, citations: response.citations, ungrounded: !response.grounded }]);
     } catch (err) {
       if (currentEpoch !== epochRef.current) return;
       setMessages((prev) => [
@@ -261,6 +261,11 @@ export default function Chat() {
                   {msg.role === 'user'
                     ? <p className="whitespace-pre-wrap break-words">{msg.text}</p>
                     : <MessageContent text={msg.text} citations={msg.citations} />}
+                  {msg.ungrounded && (
+                    <p className="mt-3 pt-3 border-t border-outline-variant/30 text-[12px] text-secondary">
+                      No source in your selected materials was cited for this answer.
+                    </p>
+                  )}
                   {msg.citations.length > 0 && (
                     <div className="mt-3 pt-3 border-t border-outline-variant/30 space-y-1">
                       {msg.citations.map((c) => (

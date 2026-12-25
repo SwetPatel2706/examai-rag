@@ -136,11 +136,11 @@ class Settings(BaseSettings):
     # ── Embeddings / RAG ──────────────────────────────────────────────────
     EMBEDDING_MODEL: str = "all-MiniLM-L6-v2"
     # ge=1: at least one result; le=20: avoid runaway context windows.
-    RAG_TOP_K: int = Field(default=5, ge=1, le=20)
+    RAG_TOP_K: int = Field(default=8, ge=1, le=20)
     RAG_MAX_CONTEXT_CHARS: int = Field(default=18000, ge=1000, le=100000)
     # Quiz/flashcard generation needs breadth across the selected materials,
     # not just the few closest chunks a single question needs.
-    RAG_GENERATION_TOP_K: int = Field(default=16, ge=1, le=60)
+    RAG_GENERATION_TOP_K: int = Field(default=32, ge=1, le=60)
     RAG_GENERATION_MAX_CONTEXT_CHARS: int = Field(default=45000, ge=1000, le=200000)
 
     # ── Analytics policies (documented, tunable after demo data) ───────────

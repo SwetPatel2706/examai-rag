@@ -9,7 +9,7 @@ from app.db.base import Base
 from app.models.user import User
 from app.models.subject import Subject
 from app.models.material import Material
-from app.services.ingestion.chunker import chunk_documents
+from app.services.ingestion.chunker import MAX_TOKENS, chunk_documents
 from app.services.ingestion.pipeline import IngestionPipeline
 from app.services.ingestion.parsers import PARSERS
 from app.utils.qdrant_client import point_id
@@ -25,16 +25,44 @@ def db():
 def test_pdf_chunk_overlap_and_stable_source_locator():
     docs = [{"text": " ".join(f"w{i}" for i in range(1000)), "metadata": {"source_locator": {"type": "page", "value": 4}}}]
     chunks = chunk_documents(docs, file_type="pdf")
-    assert len(chunks) == 3
-    assert chunks[0].text.split()[-50:] == chunks[1].text.split()[:50]
+    assert len(chunks) == 7
+    assert chunks[0].text.split()[-40:] == chunks[1].text.split()[:40]
     assert all(chunk.metadata["source_locator"] for chunk in chunks)
 
 def test_pptx_chunking_has_slide_locator_and_overlap():
     docs = [{"text": f"Slide {i}", "metadata": {"source_locator": {"type": "slide", "value": i}}} for i in range(1, 4)]
     chunks = chunk_documents(docs, file_type="pptx")
     assert len(chunks) == 2
-    assert chunks[0].metadata["source_locator"]["value"] == 1
+    assert [c.metadata["source_locator"] for c in chunks] == [
+        {"type": "slide", "value": 1, "end": 2}, {"type": "slide", "value": 2, "end": 3}]
     assert "Slide 2" in chunks[0].text and "Slide 2" in chunks[1].text
+
+def _slide(number, words):
+    return {"text": " ".join([f"s{number}"] * words), "metadata": {"source_locator": {"type": "slide", "value": number}}}
+
+
+def test_chunks_respect_the_model_token_limit():
+    """Formulas and code use several tokens per word, so words alone mislead."""
+    docs = [{"text": " ".join(f"w{i}" for i in range(500)), "metadata": {"source_locator": {"type": "page", "value": 1}}}]
+    chunks = chunk_documents(docs, file_type="pdf", token_counts=lambda words: [5] * len(words))
+    assert max(len(c.text.split()) for c in chunks) == MAX_TOKENS // 5
+    seen = {word for chunk in chunks for word in chunk.text.split()}
+    assert len(seen) == 500  # nothing is dropped
+
+
+def test_oversized_word_does_not_stall_the_chunker():
+    docs = [{"text": "a b c", "metadata": {"source_locator": {"type": "page", "value": 1}}}]
+    chunks = chunk_documents(docs, file_type="pdf", token_counts=lambda words: [9999] * len(words))
+    assert [c.text for c in chunks] == ["a", "b", "c"]
+
+
+def test_long_slides_are_split_instead_of_paired():
+    chunks = chunk_documents([_slide(1, 150), _slide(2, 100), _slide(3, 20)], file_type="pptx")
+    assert [c.metadata["source_locator"] for c in chunks] == [
+        {"type": "slide", "value": 1}, {"type": "slide", "value": 2, "end": 3}]
+    chunks = chunk_documents([_slide(1, 10), _slide(2, 400)], file_type="pptx")
+    assert [c.metadata["source_locator"]["value"] for c in chunks] == [1, 2, 2, 2]
+
 
 def test_deterministic_point_id_changes_by_material_or_chunk():
     material_id = uuid.uuid4()
@@ -81,6 +109,9 @@ def test_real_pdf_pptx_docx_fixtures_preserve_source_locations():
     assert "DOCX paragraph" in docx_docs[0]["text"]
 
 class FakeEmbedder:
+    def token_counts(self, words):
+        return [1] * len(words)
+
     def embed(self, texts):
         return [[float(len(texts[0]))]]
 

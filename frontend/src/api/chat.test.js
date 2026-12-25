@@ -37,9 +37,17 @@ describe('askQuestion()', () => {
     });
 
     expect(res.answerText).toBe('O(1). [1]');
+    expect(res.grounded).toBe(true); // an older API does not send it
     expect(res.citations).toEqual([
       { num: 1, teacherName: 'Dr. Vance', materialFilename: 'arrays.pdf', materialId: 'm1', sourceLocator: { type: 'page', value: 4 } },
     ]);
+  });
+
+  it('reports an answer that no source backs', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({
+      success: true, data: { answer_text: 'Not in your materials.', citations: [], grounded: false },
+    })));
+    expect((await askQuestion({ subjectId: 's1', selectedMaterialIds: ['m1'], question: 'Hi there' })).grounded).toBe(false);
   });
 
   it('maps missing citations and source locators safely', async () => {

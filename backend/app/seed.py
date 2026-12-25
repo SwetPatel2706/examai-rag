@@ -176,7 +176,7 @@ def seed_rag_content(db: Session, materials_by_filename: dict[str, tuple[Materia
             {"text": paragraph, "metadata": {"source_locator": {"type": "page", "value": i + 1}}}
             for i, paragraph in enumerate(mat_data["content"])
         ]
-        chunks = chunk_documents(documents, file_type="pdf")
+        chunks = chunk_documents(documents, file_type="pdf", token_counts=embedder.token_counts)
         if not chunks:
             print(f"  Skipping {filename}: no chunks produced")
             continue

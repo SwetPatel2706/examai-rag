@@ -135,6 +135,9 @@ class FakeStore:
 
 
 class FakeEmbedder:
+    def token_counts(self, words):
+        return [1] * len(words)
+
     def embed(self, texts):
         return [[1.0] for _ in texts]
 
@@ -514,18 +517,19 @@ def test_short_docx_paragraphs_share_a_chunk_and_keep_a_locator():
     documents = PARSERS["docx"](docx_bytes("Heading", "First point.", "Second point."))
     chunks = chunk_documents(documents, file_type="docx")
     assert [chunk.text for chunk in chunks] == ["Heading First point. Second point."]
-    assert chunks[0].metadata["source_locator"] == {"type": "paragraph", "value": 1}
+    assert chunks[0].metadata["source_locator"] == {"type": "paragraph", "value": 1, "end": 3}
 
 
-def test_long_docx_windows_overlap_and_point_at_their_first_paragraph():
+def test_long_docx_windows_overlap_and_name_their_paragraphs():
     documents = [
         {"text": " ".join(f"p{p}w{w}" for w in range(100)),
          "metadata": {"source_locator": {"type": "paragraph", "value": p}}}
         for p in range(1, 11)
     ]
     chunks = chunk_documents(documents, file_type="docx")
-    assert [c.metadata["source_locator"]["value"] for c in chunks] == [1, 4, 8]
-    assert chunks[0].text.split()[-50:] == chunks[1].text.split()[:50]
+    spans = [(c.metadata["source_locator"]["value"], c.metadata["source_locator"]["end"]) for c in chunks]
+    assert spans == [(1, 2), (2, 4), (3, 5), (5, 6), (6, 8), (8, 9), (9, 10)]
+    assert chunks[0].text.split()[-40:] == chunks[1].text.split()[:40]
     assert chunks[-1].text.endswith("p10w99")
 
 

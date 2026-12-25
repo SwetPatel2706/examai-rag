@@ -1,8 +1,10 @@
 """Upload, chat and flashcards over HTTP: real parsers, chunker, pipeline and
 Qdrant (in-memory); only the embedding model, Gemini and Storage are faked."""
+import asyncio
 import re
 import zlib
 from io import BytesIO
+from uuid import UUID
 
 import httpx
 import pytest
@@ -20,6 +22,7 @@ from app.main import app
 from app.models.flashcard import Flashcard, FlashcardDeck
 from app.models.material import Material
 from app.models.subject import StudentSubject, SubjectTeacher
+from app.reindex import reindex
 from app.services import material_ingestion_service
 from app.services.flashcards import generate_service
 from app.services.ingestion import pipeline
@@ -36,6 +39,9 @@ class WordEmbedder:
 
     def __init__(self, *_):
         pass
+
+    def token_counts(self, words):
+        return [1] * len(words)
 
     def embed(self, texts):
         vectors = []
@@ -74,6 +80,12 @@ class FakeStorage:
         if self.fail:
             raise httpx.ConnectError("down")
         self.objects[path] = data
+
+    async def download(self, path):
+        if path not in self.objects:
+            request = httpx.Request("GET", "http://storage")
+            raise httpx.HTTPStatusError("missing", request=request, response=httpx.Response(404, request=request))
+        return self.objects[path]
 
     async def delete(self, path):
         self.objects.pop(path, None)
@@ -208,6 +220,7 @@ def test_answer_is_cited_with_teacher_file_and_place(school):
             "marker": 1, "teacher_name": "Dr. Curie", "material_filename": "notes.docx",
             "material_id": material_id, "source_locator": {"type": "paragraph", "value": 1},
         }],
+        "grounded": True,
     }
     assert "Photosynthesis happens in chloroplasts." in school.llm.prompts[0]
 
@@ -228,6 +241,31 @@ def test_invented_source_marker_is_sent_back_once(school):
     assert res.status_code == 200
     assert [c["marker"] for c in res.json()["data"]["citations"]] == [1]
     assert "invalid source markers: [7]" in school.llm.prompts[1]
+
+
+def test_marker_only_in_the_text_still_yields_its_citation(school):
+    material_id = school.upload_ok("Water boils at 100 degrees.")
+    data = school.ask("When does water boil?", [material_id],
+                      {"answer_text": "At 100 degrees [1]. See also arr[1] and [9].", "source_markers": []}).json()["data"]
+    assert [c["marker"] for c in data["citations"]] == [1]
+    assert data["grounded"] is True
+
+
+def test_answer_without_any_source_is_flagged(school):
+    material_id = school.upload_ok("Water boils at 100 degrees.")
+    data = school.ask("Who won in 1998?", [material_id],
+                      {"answer_text": "France won arr[1] times.", "source_markers": []}).json()["data"]
+    assert (data["citations"], data["grounded"]) == ([], False)
+
+
+def test_citation_names_the_current_teacher_after_a_transfer(school):
+    material_id = school.upload_ok("Water boils at 100 degrees.")
+    successor = make_user(school.db, "teacher", "new@examai.com")
+    successor.name = "Dr. Meitner"
+    school.db.query(Material).update({"teacher_id": successor.id})
+    school.db.commit()
+    res = school.ask("When does water boil?", [material_id], {"answer_text": "At 100 [1].", "source_markers": [1]})
+    assert res.json()["data"]["citations"][0]["teacher_name"] == "Dr. Meitner"
 
 
 def test_answer_service_failure_is_a_502_without_internals(school):
@@ -294,3 +332,30 @@ def test_deck_from_material_without_vectors_is_a_409(school):
     material_id = school.upload_ok("Some text.")
     school.store.delete_material(material_id)
     assert school.make_deck([material_id]).status_code == 409
+
+
+# ── Re-indexing ───────────────────────────────────────────────────────────────
+
+def run_reindex(school, **kwargs):
+    factory = sessionmaker(bind=school.db.get_bind(), autoflush=False)
+    return asyncio.run(reindex(factory, storage=FakeStorage(), pipeline=pipeline.IngestionPipeline(), **kwargs))
+
+
+def test_reindex_rebuilds_vectors_and_survives_missing_files(school):
+    material_id = school.upload_ok("Radium was discovered in 1898.")
+    make_material(school.db, school.subject, school.teacher)  # like seeded rows: no stored file
+    make_material(school.db, school.subject, school.teacher, status="failed")
+    school.store.delete_material(material_id)
+
+    assert run_reindex(school) == {"done": 1, "no_file": 1, "failed": 0}
+    school.ask("When was radium discovered?", [material_id], {"answer_text": "1898 [1].", "source_markers": [1]})
+    assert "Radium was discovered in 1898." in school.llm.prompts[0]
+
+
+def test_failed_reindex_leaves_the_material_usable(school):
+    material_id = school.upload_ok("Radium was discovered in 1898.")
+    for path in FakeStorage.objects:
+        FakeStorage.objects[path] = b"corrupted"
+    assert run_reindex(school, material_id=UUID(material_id)) == {"done": 0, "no_file": 0, "failed": 1}
+    school.db.expire_all()
+    assert school.db.get(Material, UUID(material_id)).status == "ready"

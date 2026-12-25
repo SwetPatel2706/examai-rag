@@ -152,4 +152,39 @@ describe('useApi', () => {
     expect(hook.result.current.data).toBe('v2');
     expect(hook.result.current.loading).toBe(false);
   });
+
+  it('keeps the current data on screen while a reload runs, even if it fails', async () => {
+    const fetcher = vi.fn().mockResolvedValue('v1');
+    const hook = renderHook(() => useApi(fetcher, [], { key: ['subjects'] }));
+    await waitFor(() => expect(hook.result.current.data).toBe('v1'));
+
+    const slow = deferred();
+    fetcher.mockReturnValue(slow.promise);
+    act(() => hook.result.current.reload());
+    expect(hook.result.current).toMatchObject({ data: 'v1', loading: false, validating: true });
+
+    await act(async () => slow.reject(new Error('offline')));
+    expect(hook.result.current).toMatchObject({ data: 'v1', loading: false, validating: false });
+    expect(hook.result.current.error.message).toBe('offline');
+  });
+
+  it('keepPreviousData bridges a key change; without it the old data is hidden', async () => {
+    for (const keepPreviousData of [true, false]) {
+      clear();
+      const next = deferred();
+      const fetcher = vi.fn((part) => (part === 'a' ? Promise.resolve('A') : next.promise));
+      const hook = renderHook(
+        ({ part }) => useApi(() => fetcher(part), [part], { key: ['list', part], keepPreviousData }),
+        { initialProps: { part: 'a' } }
+      );
+      await waitFor(() => expect(hook.result.current.data).toBe('A'));
+      hook.rerender({ part: 'b' });
+      expect(hook.result.current).toMatchObject(
+        keepPreviousData ? { data: 'A', loading: false, validating: true } : { data: undefined, loading: true }
+      );
+      await act(async () => next.resolve('B'));
+      expect(hook.result.current).toMatchObject({ data: 'B', loading: false, validating: false });
+      hook.unmount();
+    }
+  });
 });

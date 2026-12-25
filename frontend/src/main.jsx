@@ -1,5 +1,8 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+// Imported here, not from index.css: PostCSS inlines CSS imports without
+// rewriting their url()s, which left the font files out of the build.
+import '@fontsource-variable/geist'
 import './index.css'
 import App from './App.jsx'
 import { preloadAllChunks } from './lib/lazyRoutes'

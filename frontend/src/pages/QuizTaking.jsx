@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { Navigate, useParams, useNavigate } from 'react-router-dom';
 import { LoadingState, ErrorState } from '@/components/ui/states';
-import { getQuiz, submitAttempt } from '@/api/quizzes';
+import { getLatestAttempt, getQuiz, submitAttempt } from '@/api/quizzes';
 import { useApi } from '@/lib/useApi';
 
 function formatTime(secs) {
@@ -29,6 +29,15 @@ export default function QuizTaking() {
     { key: ['quizzes', 'detail', id], staleMs: 60_000 }
   );
 
+  // One attempt per quiz: the API returns the original attempt for a second
+  // submission, so letting a student retake it would discard their answers.
+  // A failed check does not block the quiz.
+  const attemptApi = useApi(
+    () => getLatestAttempt(id),
+    [id],
+    { key: ['students', 'me', 'attempts', 'quiz', id], staleMs: 30_000 }
+  );
+
   // The route param can change while the component instance is reused
   // (e.g. /student/quiz/1 → /student/quiz/2). Reset the session state so the
   // new quiz starts clean and never inherits the previous quiz's index,
@@ -41,19 +50,22 @@ export default function QuizTaking() {
     submittedRef.current = false;
   }, [id]);
 
+  // Count down to a fixed deadline, so a throttled background tab cannot gain
+  // time. Keyed on the quiz id and limit rather than the quiz object: a
+  // background revalidation returns a new object and must not restart it.
+  const quizId = attemptApi.loading ? null : quiz?.id;
+  const timeLimit = quiz?.timeLimitSeconds;
   useEffect(() => {
-    clearInterval(timerRef.current);
-    if (!quiz?.timeLimitSeconds) {
+    if (!quizId || !timeLimit) {
       setTimeLeft(null);
       return undefined;
     }
-
-    setTimeLeft(quiz.timeLimitSeconds);
-    timerRef.current = setInterval(() => {
-      setTimeLeft((currentTime) => (currentTime <= 1 ? 0 : currentTime - 1));
-    }, 1000);
+    const deadline = Date.now() + timeLimit * 1000;
+    const tick = () => setTimeLeft(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)));
+    tick();
+    timerRef.current = setInterval(tick, 1000);
     return () => clearInterval(timerRef.current);
-  }, [quiz]);
+  }, [quizId, timeLimit]);
 
   const submitQuiz = useCallback(async () => {
     if (submittedRef.current || !quiz) return;
@@ -89,7 +101,11 @@ export default function QuizTaking() {
     );
   }
 
-  if (loading || !quiz) {
+  if (attemptApi.data && !submitting) {
+    return <Navigate to={`/student/quiz/${id}/results`} replace />;
+  }
+
+  if (loading || attemptApi.loading || !quiz) {
     return (
       <div className="min-h-screen bg-surface flex items-center justify-center">
         <LoadingState label="Loading quiz…" />
@@ -102,6 +118,17 @@ export default function QuizTaking() {
   const progress = ((current + 1) / total) * 100;
   const isLast = current === total - 1;
   const isUrgent = timeLeft !== null && timeLeft < 60;
+
+  const timeUp = timeLeft === 0;
+  const unanswered = quiz.questions.filter((q) => answers[q.id] === undefined).length;
+
+  function confirmAndSubmit() {
+    if (unanswered > 0) {
+      const noun = unanswered === 1 ? 'question is' : 'questions are';
+      if (!window.confirm(`${unanswered} ${noun} unanswered and will be marked wrong. Submit anyway?`)) return;
+    }
+    submitQuiz();
+  }
 
   function selectOption(idx) {
     setAnswers((prev) => ({ ...prev, [question.id]: idx }));
@@ -152,7 +179,8 @@ export default function QuizTaking() {
                 <button
                   key={idx}
                   onClick={() => selectOption(idx)}
-                  disabled={submitting}
+                  disabled={submitting || timeUp}
+                  aria-pressed={selected}
                   className={`w-full text-left px-sp-md py-sp-md rounded-2xl border-2 transition-all duration-150 font-body-md text-body-md ${
                     selected
                       ? 'border-primary bg-primary-fixed text-primary font-semibold'
@@ -174,7 +202,7 @@ export default function QuizTaking() {
       {submitError && (
         <div role="alert" className="px-sp-xl pt-2">
           <div className="bg-error-container text-error rounded-2xl px-sp-md py-sp-sm text-body-sm flex items-center justify-between gap-3">
-            <span>Your answer could not be submitted: {submitError.message}</span>
+            <span>Your answers could not be submitted: {submitError.message}</span>
             <button
               onClick={submitQuiz}
               className="shrink-0 h-9 px-4 rounded-lg bg-error text-on-error font-label-md text-label-md"
@@ -207,13 +235,14 @@ export default function QuizTaking() {
                 i === current ? 'bg-primary scale-125' : answers[q.id] !== undefined ? 'bg-tertiary' : 'bg-outline-variant'
               }`}
               title={`Question ${i + 1}`}
+              aria-label={`Go to question ${i + 1}${answers[q.id] === undefined ? ' (unanswered)' : ''}`}
             />
           ))}
         </div>
 
         {isLast ? (
           <button
-            onClick={submitQuiz}
+            onClick={confirmAndSubmit}
             disabled={submitting}
             className="flex items-center gap-2 px-6 h-10 rounded-xl bg-primary text-on-primary font-label-md text-label-md hover:scale-95 transition-all"
           >

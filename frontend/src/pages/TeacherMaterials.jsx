@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import AppLayout from '@/components/layout/AppLayout';
 import { SectionHeader } from '@/components/ui/shared';
 import { Pagination } from '@/components/ui/pagination';
-import { EmptyState, ErrorState } from '@/components/ui/states';
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/states';
 import { MaterialsSkeleton } from '@/components/ui/skeletons';
 import { cn } from '@/lib/utils';
 import { getTypeConfig } from '@/lib/materials';
@@ -24,6 +24,9 @@ import { listMaterials, uploadMaterial, getMaterialStatus, retryMaterial, delete
 const ALLOWED_EXTENSIONS = ['pdf', 'pptx', 'docx'];
 const SUPPORTED_FORMATS = ALLOWED_EXTENSIONS.map((extension) => extension.toUpperCase()).join(', ');
 const ACCEPTED_FORMATS = ALLOWED_EXTENSIONS.map((extension) => `.${extension}`).join(',');
+
+// Mirrors the API's upload limit, so a large file fails before it is sent.
+const MAX_FILE_MB = 25;
 
 const STATUS_BADGE = {
   processing: { label: 'Processing', cls: 'bg-primary-fixed text-primary' },
@@ -116,13 +119,21 @@ export default function TeacherMaterials() {
 
   function handleFileInput(e) {
     const file = e.target.files?.[0];
+    // Clear the input so choosing the same file again fires another change.
+    e.target.value = '';
     if (!file) return;
+    let problem = null;
     if (!isFileSupported(file)) {
-      setRejectionMsg(`Unsupported file: ${file.name}. Only ${SUPPORTED_FORMATS} are supported.`);
+      problem = `Unsupported file: ${file.name}. Only ${SUPPORTED_FORMATS} are supported.`;
+    } else if (file.size > MAX_FILE_MB * 1024 * 1024) {
+      problem = `${file.name} is larger than the ${MAX_FILE_MB} MB limit.`;
+    }
+    if (problem) {
+      setUploadError({ message: problem });
       setSelectedFile(null);
       return;
     }
-    setRejectionMsg(null);
+    setUploadError(null);
     setSelectedFile(file);
   }
 
@@ -137,6 +148,8 @@ export default function TeacherMaterials() {
       materialsApi.reload();
     } catch (err) {
       setUploadError(err);
+      // A file that fails processing is still listed, with Retry and Delete.
+      materialsApi.reload();
     } finally {
       setUploading(false);
     }
@@ -149,6 +162,7 @@ export default function TeacherMaterials() {
       materialsApi.reload();
     } catch (err) {
       setRejectionMsg(`Could not retry: ${err.message}`);
+      materialsApi.reload();
     }
   }
 
@@ -185,7 +199,8 @@ export default function TeacherMaterials() {
     );
   }
 
-  const pageError = subjectsApi.error || materialsApi.error;
+  // A failed refresh keeps the last data on screen.
+  const pageError = (!subjectsApi.data && subjectsApi.error) || (!materialsApi.data && materialsApi.error);
   if (pageError) {
     return (
       <AppLayout role="teacher">
@@ -278,7 +293,9 @@ export default function TeacherMaterials() {
       {/* Materials Table */}
       <section>
         <SectionHeader title={`All Materials (${totalMaterials})`} />
-        {materials.length === 0 ? (
+        {materialsApi.loading ? (
+          <LoadingState label="Loading materials…" />
+        ) : materials.length === 0 ? (
           <EmptyState
             icon="folder_off"
             title="No materials yet"
@@ -335,7 +352,7 @@ export default function TeacherMaterials() {
                                 <span className="material-symbols-outlined text-[18px]">download</span>
                               </button>
                             )}
-                            {mat.status === 'failed' && (
+                            {isOwn && mat.status === 'failed' && (
                               <button
                                 onClick={() => handleRetry(mat)}
                                 title="Retry ingestion"
@@ -439,7 +456,7 @@ export default function TeacherMaterials() {
                     Click to choose a file
                   </span>
                   <span className="font-body-sm text-body-sm text-secondary">
-                    {SUPPORTED_FORMATS} supported
+                    {SUPPORTED_FORMATS} supported, up to {MAX_FILE_MB} MB
                   </span>
                 </>
               )}
@@ -447,7 +464,7 @@ export default function TeacherMaterials() {
           </div>
 
           {uploadError && (
-            <div className="flex items-center gap-2 rounded-xl bg-error-container p-3">
+            <div role="alert" className="flex items-center gap-2 rounded-xl bg-error-container p-3">
               <span className="material-symbols-outlined text-[18px] text-error">error</span>
               <p className="text-error font-label-sm text-label-sm">{uploadError.message}</p>
             </div>

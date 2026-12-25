@@ -6,10 +6,21 @@ import useMaterialScopeStore from '@/store/materialScopeStore';
  * MaterialScopePanel — materials grouped by teacher, with checkboxes.
  * Used in Chat (side panel) and FlashcardDecks (modal body).
  *
+ * The selection lives in the chat scope store by default. Pass `selectedIds`
+ * (a Set) with `onChange` to keep a separate selection instead.
+ *
  * @param {{ materialsByTeacher: Array<{teacher: {id, name}, materials: Array<{id, name, type}>}> }} props
  */
-export default function MaterialScopePanel({ materialsByTeacher, className }) {
-  const { selectedIds, toggleMaterial, selectAll, deselectAll, isSelected } = useMaterialScopeStore();
+export default function MaterialScopePanel({ materialsByTeacher, className, selectedIds: controlledIds, onChange }) {
+  const scope = useMaterialScopeStore();
+  const selectedIds = controlledIds ?? scope.selectedIds;
+  const setSelected = onChange ?? scope.selectAll;
+
+  function toggleMaterial(id) {
+    const next = new Set(selectedIds);
+    if (!next.delete(id)) next.add(id);
+    setSelected(next);
+  }
 
   const allIds = materialsByTeacher.flatMap((g) => g.materials.map((m) => m.id));
   const allSelected = allIds.length > 0 && allIds.every((id) => selectedIds.has(id));
@@ -22,7 +33,8 @@ export default function MaterialScopePanel({ materialsByTeacher, className }) {
           Study Materials
         </span>
         <button
-          onClick={() => (allSelected ? deselectAll() : selectAll(allIds))}
+          type="button"
+          onClick={() => setSelected(new Set(allSelected ? [] : allIds))}
           className="text-primary font-label-md text-label-md hover:underline"
         >
           {allSelected ? 'Deselect All' : 'Select All'}
@@ -37,7 +49,7 @@ export default function MaterialScopePanel({ materialsByTeacher, className }) {
           </p>
           <div className="space-y-1">
             {materials.map((mat) => {
-              const checked = isSelected(mat.id);
+              const checked = selectedIds.has(mat.id);
               return (
                 <label
                   key={mat.id}

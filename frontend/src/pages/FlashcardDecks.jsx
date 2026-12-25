@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import AppLayout from '@/components/layout/AppLayout';
 import MaterialScopePanel from '@/components/MaterialScopePanel';
-import useMaterialScopeStore from '@/store/materialScopeStore';
 import useSubjectStore from '@/store/subjectStore';
 import { SectionHeader } from '@/components/ui/shared';
 import { EmptyState, ErrorState } from '@/components/ui/states';
@@ -75,10 +74,11 @@ function DeckCard({ deck, onStudy }) {
 export default function FlashcardDecks() {
   const navigate = useNavigate();
   const { currentSubjectId, setCurrentSubject } = useSubjectStore();
-  const { getSelectedArray, reset } = useMaterialScopeStore();
 
   const [generateOpen, setGenerateOpen] = useState(false);
   const [genSubjectId, setGenSubjectId] = useState(null);
+  // Separate from the chat scope, so making a deck never clears it.
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [genLoading, setGenLoading] = useState(false);
   const [genError, setGenError] = useState(null);
 
@@ -91,7 +91,8 @@ export default function FlashcardDecks() {
   }, []);
 
   const subjects = subjectsApi.data ?? EMPTY_SUBJECTS;
-  const activeGenSubjectId = genSubjectId ?? currentSubjectId ?? subjects[0]?.subjectId;
+  const knownSubjectId = subjects.some((s) => s.subjectId === currentSubjectId) ? currentSubjectId : null;
+  const activeGenSubjectId = genSubjectId ?? knownSubjectId ?? subjects[0]?.subjectId;
 
   const materialsApi = useApi(
     () => listSubjectMaterials(activeGenSubjectId, { status: 'ready', size: 100 }),
@@ -108,7 +109,7 @@ export default function FlashcardDecks() {
   }, [currentSubjectId, subjects, setCurrentSubject]);
 
   async function handleGenerate() {
-    const selected = getSelectedArray();
+    const selected = [...selectedIds];
     if (!selected.length || genLoading) return;
     setGenLoading(true);
     setGenError(null);
@@ -121,7 +122,6 @@ export default function FlashcardDecks() {
         cardCount: 10,
       });
       setGenerateOpen(false);
-      reset();
       decksApi.reload();
       navigateWithIntent(navigate, `/student/flashcards/${deck.id}/study`);
     } catch (err) {
@@ -158,7 +158,7 @@ export default function FlashcardDecks() {
           <p className="font-body-md text-body-md text-secondary mt-1">Your personal study decks, generated from approved materials.</p>
         </div>
         <button
-          onClick={() => { reset(); setGenSubjectId(null); setGenError(null); setGenerateOpen(true); }}
+          onClick={() => { setSelectedIds(new Set()); setGenSubjectId(null); setGenError(null); setGenerateOpen(true); }}
           className="h-12 px-6 bg-primary text-on-primary rounded-full font-label-md text-label-md flex items-center gap-2 hover:scale-95 transition-all shadow-md"
         >
           <span className="material-symbols-outlined text-[18px]">add</span>
@@ -200,7 +200,7 @@ export default function FlashcardDecks() {
                 {subjects.map((s) => (
                   <button
                     key={s.subjectId}
-                    onClick={() => { setGenSubjectId(s.subjectId); reset(); }}
+                    onClick={() => { setGenSubjectId(s.subjectId); setSelectedIds(new Set()); }}
                     className={cn(
                       'px-3 py-1 rounded-full font-label-md text-label-md transition-all',
                       s.subjectId === activeGenSubjectId
@@ -219,7 +219,7 @@ export default function FlashcardDecks() {
                 <ErrorState message={materialsApi.error.message} onRetry={materialsApi.reload} />
               ) : (
                 <div className="max-h-80 overflow-y-auto custom-scrollbar mt-2">
-                  <MaterialScopePanel materialsByTeacher={materialsByTeacher} />
+                  <MaterialScopePanel materialsByTeacher={materialsByTeacher} selectedIds={selectedIds} onChange={setSelectedIds} />
                 </div>
               )}
             </>
@@ -236,7 +236,7 @@ export default function FlashcardDecks() {
             </button>
             <button
               onClick={handleGenerate}
-              disabled={!getSelectedArray().length || genLoading}
+              disabled={!selectedIds.size || genLoading}
               className="h-9 px-6 rounded-lg bg-primary text-on-primary font-label-md text-label-md hover:scale-[0.98] transition-all disabled:opacity-40"
             >
               {genLoading ? 'Generating…' : 'Generate'}

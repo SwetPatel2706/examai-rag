@@ -8,6 +8,12 @@ import { useApi } from '@/lib/useApi';
 // No sidebar — minimal chrome per agents.md spec for flashcard study focus
 export default function FlashcardStudy() {
   const { id } = useParams();
+  // Keyed so opening another deck starts a new session instead of keeping
+  // the previous deck's position and results.
+  return <StudySession key={id} id={id} />;
+}
+
+function StudySession({ id }) {
   const navigate = useNavigate();
 
   const { data: deck, loading, error, reload } = useApi(() => getDeck(id), [id], { key: ['flashcards', 'decks', id], staleMs: 30_000 });
@@ -79,7 +85,7 @@ export default function FlashcardStudy() {
       <div className="w-full h-1 bg-surface-container-high shrink-0">
         <div
           className="bg-primary h-full transition-all duration-500"
-          style={{ width: `${((isDone ? cards.length : index) / cards.length) * 100}%` }}
+          style={{ width: `${cards.length ? (Math.min(index, cards.length) / cards.length) * 100 : 0}%` }}
         />
       </div>
 

@@ -62,7 +62,7 @@ export default function Sidebar({ items, bottomItems = [], open = false, onOpenC
           'max-lg:-translate-x-full',
           open && 'max-lg:translate-x-0'
         )}
-        inert={!isDesktop && !open ? '' : undefined}
+        inert={!isDesktop && !open}
         aria-hidden={!isDesktop && !open ? 'true' : undefined}
       >
         {/* Logo */}

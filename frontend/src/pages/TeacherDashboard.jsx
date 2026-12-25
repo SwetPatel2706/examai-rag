@@ -89,7 +89,6 @@ export default function TeacherDashboard() {
   }
 
   const stats = statsApi.data;
-  const first = user?.name ? user.name.split(' ')[0] : 'Teacher';
 
   const statCards = [
     { icon: 'groups', iconBg: 'bg-primary-fixed', iconColor: 'text-primary', label: 'Active Students', value: String(stats.activeStudents) },
@@ -103,7 +102,7 @@ export default function TeacherDashboard() {
       <section className="mb-sp-lg">
         <div className="flex items-end justify-between mb-sp-md">
           <div>
-            <p className="font-label-md text-label-md text-primary font-bold mb-sp-xs">Welcome back, {first}</p>
+            <p className="font-label-md text-label-md text-primary font-bold mb-sp-xs">Welcome back, {user?.name || 'Teacher'}</p>
             <h1 className="font-headline-lg text-headline-lg text-on-surface">Dashboard Overview</h1>
           </div>
           <button

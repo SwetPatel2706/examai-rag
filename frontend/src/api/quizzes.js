@@ -209,3 +209,9 @@ export async function listMyAttempts({ quizId, page = 1, size = 100 } = {}) {
     size: data.size ?? 0,
   };
 }
+
+/** The student's newest attempt at one quiz, or null when not taken yet. */
+export async function getLatestAttempt(quizId) {
+  const { items } = await listMyAttempts({ quizId });
+  return [...items].sort((a, b) => new Date(b.submittedAt || 0) - new Date(a.submittedAt || 0))[0] ?? null;
+}

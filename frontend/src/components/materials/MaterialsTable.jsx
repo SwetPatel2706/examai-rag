@@ -35,9 +35,6 @@ function MaterialRow({ material, onDownload, onMore }) {
       <td className="px-sp-md py-2 text-label-md font-label-md text-on-surface-variant">
         {material.dateAdded}
       </td>
-      <td className="px-sp-md py-2 text-label-md font-label-md text-on-surface-variant">
-        {material.size}
-      </td>
       <td className="px-sp-md py-2">
         <OwnerCell owner={material.owner} avatarUrl={material.ownerAvatarUrl} />
       </td>
@@ -71,7 +68,7 @@ function MaterialRow({ material, onDownload, onMore }) {
   );
 }
 
-const TABLE_HEADERS = ['Name', 'Course', 'Date Added', 'Size', 'Owner', ''];
+const TABLE_HEADERS = ['Name', 'Course', 'Date Added', 'Owner', ''];
 
 /**
  * Dense materials table with optional pagination footer.

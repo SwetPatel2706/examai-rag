@@ -181,26 +181,6 @@ def test_deleting_subject_with_content_cascades_and_cleans_assets(ctx, monkeypat
         assert db.query(model).count() == 0
 
 
-def test_deleting_teacher_cleans_their_material_assets(ctx, monkeypatch):
-    client, db = ctx
-    teacher, _, subject = seed_class(db)
-    material = make_material(db, subject, teacher)
-    expected = [(material.id, material.storage_path)]
-    cleaned = []
-
-    async def record(assets):
-        cleaned.extend(assets)
-
-    async def fake_delete(user_id):
-        return None
-
-    monkeypatch.setattr(admin_routes, "cleanup_material_assets", record)
-    monkeypatch.setattr(supabase_auth, "admin_delete_user", fake_delete)
-    mock_auth(make_user(db, "admin", "admin@examai.com"))
-    assert client.delete(f"/api/admin/users/{teacher.id}").status_code == 200
-    assert cleaned == expected
-
-
 def test_asset_cleanup_continues_after_a_failure():
     first, second = uuid.uuid4(), uuid.uuid4()
     store = FakeStore()

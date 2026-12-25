@@ -196,7 +196,7 @@ export default function AdminSubjects() {
   const subjects = subjectsApi.data || [];
 
   async function handleDelete(s) {
-    const ok = window.confirm(`Delete subject "${s.name}"? Materials, quizzes, and enrollments go with it.`);
+    const ok = window.confirm(`Delete subject "${s.name}"? Its materials, quizzes and all student results go with it.`);
     if (!ok) return;
     await run(async () => {
       await deleteAdminSubject(s.id);

@@ -9,6 +9,7 @@ import logging
 import uuid
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -19,6 +20,7 @@ from app.models.material import Material
 from app.models.subject import StudentSubject, Subject, SubjectTeacher
 from app.models.user import User
 from app.schemas.admin import (
+    AdminContentTransfer,
     AdminMembershipCreate,
     AdminSubjectCreate,
     AdminSubjectUpdate,
@@ -28,6 +30,7 @@ from app.schemas.admin import (
 )
 from app.schemas.common import StandardResponse
 from app.schemas.subject import SubjectResponse
+from app.services.content_transfer_service import owned_content, require_no_content, transfer_content
 from app.services.material_ingestion_service import MaterialAsset, cleanup_material_assets
 from app.utils.sql import like_pattern
 
@@ -50,6 +53,13 @@ def _commit_unique(db: Session, conflict_detail: str) -> None:
 def _material_assets(db: Session, *criteria) -> list[MaterialAsset]:
     """Files/vectors the database cascade cannot reach; read before deleting."""
     return [(m.id, m.storage_path) for m in db.query(Material.id, Material.storage_path).filter(*criteria)]
+
+
+def _get_managed_user_or_404(db: Session, user_id: uuid.UUID) -> User:
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user or user.role not in MANAGEABLE_ROLES:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    return user
 
 
 # ── Users ────────────────────────────────────────────────────────────────────
@@ -85,9 +95,7 @@ def get_user(
     _admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user or user.role not in MANAGEABLE_ROLES:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    user = _get_managed_user_or_404(db, user_id)
     return StandardResponse.ok(data=AdminUserResponse.model_validate(user).model_dump(mode="json"))
 
 
@@ -149,9 +157,7 @@ def update_user(
     _admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user or user.role not in MANAGEABLE_ROLES:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    user = _get_managed_user_or_404(db, user_id)
     if body.name is not None:
         user.name = body.name
     if body.role is not None and body.role != user.role:
@@ -159,6 +165,8 @@ def update_user(
         # teacher-turned-student must lose their subject assignments (and
         # vice versa), otherwise stale rows leak across role semantics.
         previous_role = user.role
+        if previous_role == "teacher":
+            require_no_content(db, user)
         user.role = body.role
         if previous_role == "teacher":
             db.query(SubjectTeacher).filter_by(teacher_id=user_id).delete(synchronize_session=False)
@@ -172,23 +180,12 @@ def update_user(
 @router.delete("/users/{user_id}", response_model=StandardResponse)
 async def delete_user(
     user_id: uuid.UUID,
-    background_tasks: BackgroundTasks,
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     if user_id == admin.id:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Admins cannot delete their own account")
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user or user.role not in MANAGEABLE_ROLES:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
-    assets = _material_assets(db, Material.teacher_id == user_id)
-    # Bulk delete: the User model declares no ORM relationships and every
-    # FK to users.id is ON DELETE CASCADE, so dependent rows are handled by
-    # the database. Session sync is disabled since the loaded instance is
-    # not touched again in this request.
-    db.query(User).filter(User.id == user_id).delete(synchronize_session=False)
-    db.commit()
-    background_tasks.add_task(cleanup_material_assets, assets)
+    await run_in_threadpool(_delete_profile, db, user_id)
     try:
         await supabase_auth.admin_delete_user(str(user_id))
     except Exception as e:
@@ -196,6 +193,47 @@ async def delete_user(
         # cleanup, just log so an operator can reconcile in Supabase.
         logger.warning("Supabase admin_delete_user failed for %s: %s %s", user_id, type(e).__name__, e)
     return StandardResponse.ok(data={"message": "User deleted"})
+
+
+def _delete_profile(db: Session, user_id: uuid.UUID) -> None:
+    user = _get_managed_user_or_404(db, user_id)
+    if user.role == "teacher":
+        require_no_content(db, user)
+    # Bulk delete: the remaining foreign keys to users.id are ON DELETE
+    # CASCADE, so memberships and a student's own work go with the row.
+    try:
+        db.query(User).filter(User.id == user_id).delete(synchronize_session=False)
+        db.commit()
+    except IntegrityError as e:  # content added since the check
+        db.rollback()
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "This teacher has just added content. Transfer it to another teacher first."
+        ) from e
+
+
+@router.get("/users/{user_id}/content", response_model=StandardResponse)
+def get_user_content(
+    user_id: uuid.UUID,
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """What a teacher owns, per subject."""
+    return StandardResponse.ok(data=owned_content(db, _get_managed_user_or_404(db, user_id).id))
+
+
+@router.post("/users/{user_id}/transfer-content", response_model=StandardResponse)
+def transfer_user_content(
+    user_id: uuid.UUID,
+    body: AdminContentTransfer,
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Hand a teacher's materials and quizzes over to another teacher."""
+    source = _get_managed_user_or_404(db, user_id)
+    target = _get_managed_user_or_400(db, body.teacher_id, "teacher")
+    if source.id == target.id:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Choose a different teacher")
+    return StandardResponse.ok(data=transfer_content(db, source, target, body.subject_id))
 
 
 # ── Subjects ─────────────────────────────────────────────────────────────────
@@ -361,9 +399,7 @@ def get_user_subjects(
     db: Session = Depends(get_db),
 ):
     """Subjects a teacher is assigned to / a student is enrolled in."""
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user or user.role not in MANAGEABLE_ROLES:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    user = _get_managed_user_or_404(db, user_id)
     if user.role == "teacher":
         subjects = (
             db.query(Subject)

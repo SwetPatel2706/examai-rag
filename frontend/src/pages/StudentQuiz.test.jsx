@@ -10,12 +10,12 @@ import { jsonResponse } from '@/test/helpers';
 
 const QUIZ = {
   id: 'q1', subject_id: 's1', teacher_id: 't1', topic: 'Cells', source: 'manual', status: 'published',
-  time_limit_seconds: 120,
-  questions: [
-    { id: 'a', question_text: 'First?', options: ['yes', 'no'] },
-    { id: 'b', question_text: 'Second?', options: ['up', 'down'] },
-  ],
+  time_limit_seconds: 120, question_count: 2, started: false, questions: [],
 };
+const QUESTIONS = [
+  { id: 'a', question_text: 'First?', options: ['yes', 'no'] },
+  { id: 'b', question_text: 'Second?', options: ['up', 'down'] },
+];
 const attempt = (score) => ({
   id: 'at1', quiz_id: 'q1', student_id: 'u1', quiz_title: 'Cells', answers: {}, score, correct_count: 1, total_questions: 2,
   weak_topics: [], submitted_at: '2026-01-01T00:00:00Z',
@@ -27,6 +27,9 @@ const attempt = (score) => ({
 
 let attempts;
 let submissions;
+let session; // what the server holds: null until started
+let saves;
+let saveFails;
 
 function open(path) {
   render(
@@ -42,11 +45,21 @@ function open(path) {
 
 const settle = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
 
+async function openAndStart() {
+  open('/student/quiz/q1');
+  await settle();
+  fireEvent.click(screen.getByRole('button', { name: 'Start quiz' }));
+  await settle();
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
   clear();
   attempts = [];
   submissions = [];
+  session = null;
+  saves = [];
+  saveFails = false;
   useAuthStore.setState({ user: { id: 'u1', role: 'student' }, role: 'student', accessToken: 't' });
   vi.stubGlobal('fetch', vi.fn(async (url, options) => {
     if (url.includes('/api/quiz-attempts')) {
@@ -56,7 +69,16 @@ beforeEach(() => {
     if (url.includes('/attempts')) {
       return jsonResponse({ success: true, data: { items: attempts, total: attempts.length, page: 1, pages: 1, size: 100 } });
     }
-    return jsonResponse({ success: true, data: QUIZ });
+    if (url.endsWith('/start')) {
+      session ??= { answers: {}, seconds_left: 120 };
+      return jsonResponse({ success: true, data: { ...QUIZ, started: true, questions: QUESTIONS, ...session } });
+    }
+    if (url.endsWith('/session')) {
+      if (saveFails) throw new TypeError('offline');
+      saves.push(JSON.parse(options.body).answers);
+      return jsonResponse({ success: true, data: { saved: true } });
+    }
+    return jsonResponse({ success: true, data: { ...QUIZ, started: session !== null } });
   }));
 });
 
@@ -68,8 +90,7 @@ afterEach(() => {
 
 describe('QuizTaking', () => {
   it('counts down to a deadline even when timer ticks are delayed, then submits', async () => {
-    open('/student/quiz/q1');
-    await settle();
+    await openAndStart();
     expect(screen.getByText('02:00')).toBeInTheDocument();
 
     // A sleeping tab: 90 seconds pass, but only one tick runs.
@@ -83,8 +104,7 @@ describe('QuizTaking', () => {
 
   it('asks before submitting with unanswered questions', async () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-    open('/student/quiz/q1');
-    await settle();
+    await openAndStart();
     fireEvent.click(screen.getByRole('button', { name: /yes/ }));
     fireEvent.click(screen.getByRole('button', { name: /Next/ }));
     fireEvent.click(screen.getByRole('button', { name: /Submit/ }));
@@ -96,6 +116,54 @@ describe('QuizTaking', () => {
     await settle();
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(submissions[0].answers).toEqual({ a: 'yes', b: 'down' });
+  });
+
+  it('does not start the clock before the student agrees', async () => {
+    open('/student/quiz/q1');
+    await settle(5000);
+    expect(screen.getByText('2 questions · 2 minutes')).toBeInTheDocument();
+    expect(session).toBeNull();
+  });
+
+  it('saves answers as they change', async () => {
+    await openAndStart();
+    fireEvent.click(screen.getByRole('button', { name: /yes/ }));
+    fireEvent.click(screen.getByRole('button', { name: /no/ }));
+    expect(screen.getByText('Saving…')).toBeInTheDocument();
+    await settle(1000);
+    expect(saves).toEqual([{ a: 'no' }]); // one request for a burst of changes
+    expect(screen.getByText('Saved')).toBeInTheDocument();
+  });
+
+  it('retries a failed save with the newest answers', async () => {
+    await openAndStart();
+    saveFails = true;
+    fireEvent.click(screen.getByRole('button', { name: /yes/ }));
+    await settle(1000);
+    expect(screen.getByText('Not saved')).toBeInTheDocument();
+    saveFails = false;
+    fireEvent.click(screen.getByRole('button', { name: /no/ }));
+    await settle(6000);
+    expect(saves).toEqual([{ a: 'no' }]);
+    expect(screen.getByText('Saved')).toBeInTheDocument();
+  });
+
+  it('resumes a running quiz with its answers and remaining time', async () => {
+    session = { answers: { a: 'yes' }, seconds_left: 45 };
+    open('/student/quiz/q1');
+    await settle();
+    await settle();
+    expect(screen.getByText('00:45')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /yes/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(saves).toEqual([]);
+  });
+
+  it('submits at once when it is resumed after the time ran out', async () => {
+    session = { answers: { a: 'yes' }, seconds_left: 0 };
+    open('/student/quiz/q1');
+    await settle();
+    await settle();
+    expect(submissions).toEqual([{ quiz_id: 'q1', answers: { a: 'yes' } }]);
   });
 
   it('sends a student who already took the quiz to their results', async () => {

@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Navigate, useParams, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useParams, useNavigate } from 'react-router-dom';
 import { LoadingState, ErrorState } from '@/components/ui/states';
-import { getLatestAttempt, getQuiz, submitAttempt } from '@/api/quizzes';
+import { getLatestAttempt, getQuiz, saveQuizProgress, startQuiz, submitAttempt } from '@/api/quizzes';
 import { useApi } from '@/lib/useApi';
+import { useAutosave } from '@/lib/useAutosave';
 
 function formatTime(secs) {
   const m = Math.floor(secs / 60).toString().padStart(2, '0');
@@ -10,25 +11,30 @@ function formatTime(secs) {
   return `${m}:${s}`;
 }
 
-// No sidebar — minimal chrome per agents.md spec for quiz-taking focus
+function formatLimit(secs) {
+  if (!secs) return 'No time limit';
+  const minutes = Math.round(secs / 60);
+  return minutes < 1 ? `${secs} seconds` : `${minutes} minute${minutes === 1 ? '' : 's'}`;
+}
+
+function FullPage({ children }) {
+  return <div className="min-h-screen bg-surface flex items-center justify-center px-sp-md">{children}</div>;
+}
+
 export default function QuizTaking() {
   const { id } = useParams();
-  const navigate = useNavigate();
+  // Keyed: the route param can change while the component instance is reused,
+  // and a new quiz must not inherit the previous one's session.
+  return <QuizEntry key={id} id={id} />;
+}
 
-  const [submitError, setSubmitError] = useState(null);
-  const [current, setCurrent] = useState(0);
-  const [answers, setAnswers] = useState({}); // { questionId: optionIndex }
-  const [timeLeft, setTimeLeft] = useState(null);
-  const [submitting, setSubmitting] = useState(false);
-  const timerRef = useRef(null);
-  const submittedRef = useRef(false);
+/** Decides between results, the start screen and the running quiz. */
+function QuizEntry({ id }) {
+  const [session, setSession] = useState(null);
+  const [starting, setStarting] = useState(false);
+  const [startError, setStartError] = useState(null);
 
-  const { data: quiz, loading, error: loadError, reload } = useApi(
-    () => getQuiz(id),
-    [id],
-    { key: ['quizzes', 'detail', id], staleMs: 60_000 }
-  );
-
+  const quizApi = useApi(() => getQuiz(id), [id], { key: ['quizzes', 'detail', id], staleMs: 60_000 });
   // One attempt per quiz: the API returns the original attempt for a second
   // submission, so letting a student retake it would discard their answers.
   // A failed check does not block the quiz.
@@ -38,80 +44,123 @@ export default function QuizTaking() {
     { key: ['students', 'me', 'attempts', 'quiz', id], staleMs: 30_000 }
   );
 
-  // The route param can change while the component instance is reused
-  // (e.g. /student/quiz/1 → /student/quiz/2). Reset the session state so the
-  // new quiz starts clean and never inherits the previous quiz's index,
-  // answers, or submission status.
-  useEffect(() => {
-    setCurrent(0);
-    setAnswers({});
-    setSubmitting(false);
-    setSubmitError(null);
-    submittedRef.current = false;
+  const start = useCallback(async () => {
+    setStarting(true);
+    setStartError(null);
+    try {
+      setSession(await startQuiz(id));
+    } catch (err) {
+      setStartError(err);
+    } finally {
+      setStarting(false);
+    }
   }, [id]);
 
-  // Count down to a fixed deadline, so a throttled background tab cannot gain
-  // time. Keyed on the quiz id and limit rather than the quiz object: a
-  // background revalidation returns a new object and must not restart it.
-  const quizId = attemptApi.loading ? null : quiz?.id;
-  const timeLimit = quiz?.timeLimitSeconds;
+  // Already running, e.g. after a reload: the clock did not stop, so go
+  // straight back in.
+  const resume = !attemptApi.loading && !attemptApi.data && quizApi.data?.started;
   useEffect(() => {
-    if (!quizId || !timeLimit) {
-      setTimeLeft(null);
-      return undefined;
-    }
-    const deadline = Date.now() + timeLimit * 1000;
+    if (resume) start();
+  }, [resume, start]);
+
+  if (session) return <QuizSession id={id} session={session} />;
+  if (attemptApi.data) return <Navigate to={`/student/quiz/${id}/results`} replace />;
+
+  const quiz = quizApi.data;
+  if (!quiz && quizApi.error) {
+    return <FullPage><ErrorState message={quizApi.error.message} onRetry={quizApi.reload} /></FullPage>;
+  }
+  if (resume && startError) {
+    return <FullPage><ErrorState message={startError.message} onRetry={start} /></FullPage>;
+  }
+  if (!quiz || attemptApi.loading || resume) {
+    return <FullPage><LoadingState label="Loading quiz…" /></FullPage>;
+  }
+
+  return (
+    <FullPage>
+      <main className="w-full max-w-lg bg-white rounded-2xl ambient-shadow p-sp-xl">
+        <h1 className="font-headline-lg text-headline-lg text-on-background">{quiz.topic}</h1>
+        <p className="mt-2 font-label-md text-label-md text-secondary">
+          {quiz.questionCount} question{quiz.questionCount === 1 ? '' : 's'} · {formatLimit(quiz.timeLimitSeconds)}
+        </p>
+        <ul className="mt-sp-md space-y-1 list-disc pl-5 font-body-md text-body-md text-on-surface">
+          {quiz.timeLimitSeconds && <li>The timer starts when you press Start and keeps running if you leave.</li>}
+          <li>Your answers are saved as you go.</li>
+          <li>You can take this quiz once.</li>
+        </ul>
+        {startError && (
+          <p role="alert" className="mt-sp-md p-3 rounded-xl bg-error-container text-error font-label-md text-label-md">
+            {startError.message}
+          </p>
+        )}
+        <div className="mt-sp-lg flex items-center gap-3">
+          <button
+            type="button"
+            onClick={start}
+            disabled={starting}
+            className="h-10 px-6 rounded-xl bg-primary text-on-primary font-label-md text-label-md hover:scale-95 transition-all disabled:opacity-40"
+          >
+            {starting ? 'Starting…' : 'Start quiz'}
+          </button>
+          <Link to="/student/quizzes" className="h-10 px-4 inline-flex items-center rounded-xl text-secondary font-label-md text-label-md hover:bg-surface-container-low">
+            Not now
+          </Link>
+        </div>
+      </main>
+    </FullPage>
+  );
+}
+
+// No sidebar — minimal chrome per agents.md spec for quiz-taking focus
+function QuizSession({ id, session: quiz }) {
+  const navigate = useNavigate();
+  const [submitError, setSubmitError] = useState(null);
+  const [current, setCurrent] = useState(0);
+  const [answers, setAnswers] = useState(quiz.answers); // { questionId: option text }
+  const [submitting, setSubmitting] = useState(false);
+  const submittedRef = useRef(false);
+
+  // Count down to a fixed deadline, so a throttled background tab cannot gain
+  // time. The server keeps the real clock; this one only shows it.
+  const [deadline] = useState(() => (quiz.secondsLeft === null ? null : Date.now() + quiz.secondsLeft * 1000));
+  const [timeLeft, setTimeLeft] = useState(quiz.secondsLeft);
+  useEffect(() => {
+    if (deadline === null) return undefined;
     const tick = () => setTimeLeft(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)));
     tick();
-    timerRef.current = setInterval(tick, 1000);
-    return () => clearInterval(timerRef.current);
-  }, [quizId, timeLimit]);
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [deadline]);
+
+  // 409 means the quiz is over (submitted elsewhere, or out of time).
+  const { status: saveStatus, stop: stopSaving } = useAutosave(answers, (value) => saveQuizProgress(id, value), {
+    shouldRetry: (err) => err.status !== 409,
+  });
 
   const submitQuiz = useCallback(async () => {
-    if (submittedRef.current || !quiz) return;
+    if (submittedRef.current) return;
     submittedRef.current = true;
-    clearInterval(timerRef.current);
     setSubmitting(true);
     setSubmitError(null);
     try {
-      // Backend grades option TEXT strings — map { questionId: optionIndex } → text.
-      const textAnswers = {};
-      for (const [qid, idx] of Object.entries(answers)) {
-        const question = quiz.questions.find((q) => q.id === qid);
-        if (question && question.options[idx] !== undefined) textAnswers[qid] = question.options[idx];
-      }
-      const attempt = await submitAttempt({ quizId: id, answers: textAnswers });
+      const attempt = await submitAttempt({ quizId: id, answers });
+      stopSaving();
       navigate(`/student/quiz/${id}/results`, { state: { attempt } });
     } catch (err) {
       submittedRef.current = false;
       setSubmitting(false);
       setSubmitError(err);
     }
-  }, [quiz, answers, id, navigate]);
+  }, [answers, id, navigate, stopSaving]);
 
+  // Submit by itself once; if that fails the banner offers a retry.
+  const autoSubmittedRef = useRef(false);
   useEffect(() => {
-    if (timeLeft === 0 && quiz) submitQuiz();
-  }, [timeLeft, quiz, submitQuiz]);
-
-  if (loadError) {
-    return (
-      <div className="min-h-screen bg-surface flex items-center justify-center px-sp-md">
-        <ErrorState message={loadError.message} onRetry={reload} />
-      </div>
-    );
-  }
-
-  if (attemptApi.data && !submitting) {
-    return <Navigate to={`/student/quiz/${id}/results`} replace />;
-  }
-
-  if (loading || attemptApi.loading || !quiz) {
-    return (
-      <div className="min-h-screen bg-surface flex items-center justify-center">
-        <LoadingState label="Loading quiz…" />
-      </div>
-    );
-  }
+    if (timeLeft !== 0 || autoSubmittedRef.current) return;
+    autoSubmittedRef.current = true;
+    submitQuiz();
+  }, [timeLeft, submitQuiz]);
 
   const question = quiz.questions[current];
   const total = quiz.questions.length;
@@ -130,8 +179,8 @@ export default function QuizTaking() {
     submitQuiz();
   }
 
-  function selectOption(idx) {
-    setAnswers((prev) => ({ ...prev, [question.id]: idx }));
+  function selectOption(option) {
+    setAnswers((prev) => ({ ...prev, [question.id]: option }));
   }
 
   return (
@@ -145,6 +194,9 @@ export default function QuizTaking() {
           <h1 className="font-headline-md text-headline-md text-on-background">{quiz.topic}</h1>
         </div>
         <div className="flex items-center gap-sp-md">
+          <span role="status" className={`font-label-sm text-label-sm ${saveStatus === 'failed' ? 'text-error' : 'text-secondary'}`}>
+            {saveStatus === 'failed' ? 'Not saved' : saveStatus === 'saving' ? 'Saving…' : 'Saved'}
+          </span>
           {timeLeft !== null && (
             <div className={`flex items-center gap-2 px-4 py-2 rounded-full font-label-md text-label-md font-bold ${isUrgent ? 'bg-error-container text-error' : 'bg-primary-fixed text-primary'}`}>
               <span className="material-symbols-outlined text-[18px]">timer</span>
@@ -174,11 +226,11 @@ export default function QuizTaking() {
 
           <div className="space-y-3">
             {question.options.map((opt, idx) => {
-              const selected = answers[question.id] === idx;
+              const selected = answers[question.id] === opt;
               return (
                 <button
                   key={idx}
-                  onClick={() => selectOption(idx)}
+                  onClick={() => selectOption(opt)}
                   disabled={submitting || timeUp}
                   aria-pressed={selected}
                   className={`w-full text-left px-sp-md py-sp-md rounded-2xl border-2 transition-all duration-150 font-body-md text-body-md ${

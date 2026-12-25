@@ -31,6 +31,11 @@ class AdminUserResponse(BaseModel):
     created_at: datetime.datetime
 
 
+class AdminContentTransfer(BaseModel):
+    teacher_id: UUID  # the new owner
+    subject_id: Optional[UUID] = None  # None: every subject
+
+
 class AdminSubjectCreate(BaseModel):
     name: DisplayName
 

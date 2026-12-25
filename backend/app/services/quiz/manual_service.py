@@ -3,32 +3,41 @@ from uuid import UUID
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 
-from app.models.quiz import Quiz, QuizAttempt, QuizQuestion
+from app.models.quiz import Quiz, QuizAttempt, QuizQuestion, QuizSession
 from app.models.user import User
 from app.schemas.quiz import QuizCreateRequest, QuizQuestionInput, QuizUpdateRequest
 from app.services.subject_service import check_subject_access, get_user_subjects
 
 _IMMUTABLE_MESSAGE = (
-    "This quiz is immutable because students have already submitted attempts. "
-    "Publish corrections are out of scope in this phase."
+    "Students have already started this quiz, so it can no longer be changed "
+    "or deleted."
 )
 
 
-def _get_quiz(db: Session, quiz_id: UUID) -> Quiz:
-    quiz = db.query(Quiz).filter(Quiz.id == quiz_id).first()
+def _get_quiz(db: Session, quiz_id: UUID, *, for_update: bool = False, for_share: bool = False) -> Quiz:
+    query = db.query(Quiz).filter(Quiz.id == quiz_id)
+    if for_update or for_share:
+        query = query.populate_existing().with_for_update(read=for_share)
+    quiz = query.first()
     if not quiz:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Quiz not found")
     return quiz
 
 
-def has_attempts(db: Session, quiz_id: UUID) -> bool:
-    return db.query(QuizAttempt).filter(QuizAttempt.quiz_id == quiz_id).first() is not None
+def has_been_started(db: Session, quiz_id: UUID) -> bool:
+    return (
+        db.query(QuizSession.quiz_id).filter(QuizSession.quiz_id == quiz_id).first() is not None
+        # Seeded attempts and ones from before sessions existed have no session.
+        or db.query(QuizAttempt.id).filter(QuizAttempt.quiz_id == quiz_id).first() is not None
+    )
 
 
 def _require_author(db: Session, user: User, quiz_id: UUID) -> Quiz:
     """Return the quiz after verifying the user is a teacher of its subject
-    AND the authoring teacher (mirrors the material owner-only edit rule)."""
-    quiz = _get_quiz(db, quiz_id)
+    AND the authoring teacher (mirrors the material owner-only edit rule).
+    The row stays locked until commit, so a student cannot start the quiz
+    between the editable check and the change."""
+    quiz = _get_quiz(db, quiz_id, for_update=True)
     check_subject_access(db, quiz.subject_id, user)
     if user.id != quiz.teacher_id:
         raise HTTPException(
@@ -39,8 +48,8 @@ def _require_author(db: Session, user: User, quiz_id: UUID) -> Quiz:
 
 
 def _require_editable(db: Session, quiz: Quiz) -> None:
-    """Published quizzes are immutable once any attempt exists (HTTP 409)."""
-    if has_attempts(db, quiz.id):
+    """A quiz is frozen as soon as one student has started it (HTTP 409)."""
+    if has_been_started(db, quiz.id):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_IMMUTABLE_MESSAGE)
 
 
@@ -87,10 +96,11 @@ def get_teacher_quiz(db: Session, user: User, quiz_id: UUID) -> Quiz:
     return quiz
 
 
-def get_student_quiz(db: Session, user: User, quiz_id: UUID) -> Quiz:
+def get_student_quiz(db: Session, user: User, quiz_id: UUID, *, for_share: bool = False) -> Quiz:
     """A student sees only published quizzes in subjects they are enrolled in.
-    Drafts are hidden with 404 (after the 403 membership gate)."""
-    quiz = _get_quiz(db, quiz_id)
+    Drafts are hidden with 404 (after the 403 membership gate). ``for_share``
+    holds off the teacher's edits until commit."""
+    quiz = _get_quiz(db, quiz_id, for_share=for_share)
     check_subject_access(db, quiz.subject_id, user)
     if quiz.status != "published":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Quiz not found")

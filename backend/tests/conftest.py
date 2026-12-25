@@ -93,6 +93,13 @@ def make_quiz(db, subject: Subject, teacher: User, status: str = "published", to
     return quiz
 
 
+def start_quiz(client, quiz: Quiz) -> dict:
+    """Open the quiz as the signed-in student, as the quiz page does."""
+    res = client.post(f"/api/quizzes/{quiz.id}/start")
+    assert res.status_code == 200, res.text
+    return res.json()["data"]
+
+
 def make_attempt(db, quiz: Quiz, student: User, answers, score: int, weak_topics, submitted_at) -> QuizAttempt:
     attempt = QuizAttempt(
         quiz_id=quiz.id,

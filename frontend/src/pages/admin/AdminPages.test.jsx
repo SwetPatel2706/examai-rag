@@ -17,7 +17,7 @@ function jsonResponse(data, status = 200) {
 }
 
 /** Stateful stub: backs the admin API with in-memory lists so mutations show up on reload. */
-function stubAdminApi({ users, subjects }) {
+function stubAdminApi({ users, subjects, content = {} }) {
   const handler = vi.fn(async (url, options = {}) => {
     const method = (options.method || 'GET').toUpperCase();
     const body = options.body ? JSON.parse(options.body) : {};
@@ -26,6 +26,15 @@ function stubAdminApi({ users, subjects }) {
         const id = url.split('/').slice(-2, -1)[0];
         const mine = id === 't1' || id === 's1' ? subjects.filter((s) => s.id === 'sub1') : [];
         return jsonResponse(mine);
+      }
+      if (method === 'GET' && url.endsWith('/content')) {
+        return jsonResponse(content[url.split('/').slice(-2, -1)[0]] || []);
+      }
+      if (method === 'POST' && url.endsWith('/transfer-content')) {
+        const id = url.split('/').slice(-2, -1)[0];
+        content[body.teacher_id] = content[id];
+        delete content[id];
+        return jsonResponse({ materials: 2, quizzes: 1 });
       }
       if (method === 'GET') {
         const params = new URL(url).searchParams;
@@ -193,6 +202,30 @@ describe('AdminUsers', () => {
       expect.stringContaining('/api/admin/users/s1'),
       expect.objectContaining({ method: 'DELETE' })
     );
+  });
+
+  it('asks for a new owner before deleting a teacher who has content', async () => {
+    const content = { t1: [{ subject_id: 'sub1', subject_name: 'Software Engineering', materials: 2, quizzes: 1 }] };
+    const users = [...seedUsers(), { id: 't2', email: 'teacher2@examai.com', role: 'teacher', name: 'Dr. Bob Jones' }];
+    const fetch = stubAdminApi({ users, subjects: seedSubjects(), content });
+    const confirm = vi.spyOn(window, 'confirm');
+    const user = userEvent.setup();
+    renderPage(AdminUsers);
+    await screen.findByText('Dr. Alice Smith');
+
+    await user.click(screen.getByRole('button', { name: 'Delete Dr. Alice Smith' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/owns 2 materials, 1 quiz\./)).toBeInTheDocument();
+    await within(dialog).findByRole('option', { name: /Dr. Bob Jones/ });
+    // The teacher being deleted is not offered as the new owner.
+    expect(within(dialog).queryByRole('option', { name: /Dr. Alice Smith/ })).not.toBeInTheDocument();
+    await user.selectOptions(within(dialog).getByLabelText('New owner'), 't2');
+    await user.click(within(dialog).getByRole('button', { name: 'Transfer and delete' }));
+
+    await waitFor(() => expect(screen.queryByText('Dr. Alice Smith')).not.toBeInTheDocument());
+    const calls = fetch.mock.calls.filter(([, options]) => ['POST', 'DELETE'].includes(options?.method));
+    expect(calls.map(([url]) => url.split('/users/')[1])).toEqual(['t1/transfer-content', 't1']);
+    expect(confirm).not.toHaveBeenCalled();
   });
 
   it('shows the error banner without an unhandled rejection when delete fails', async () => {

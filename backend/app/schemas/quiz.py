@@ -170,8 +170,19 @@ class QuizStudentDetailOut(BaseModel):
     source: QuizSource
     status: QuizStatus
     time_limit_seconds: int | None = None
+    question_count: int = 0
     created_at: datetime.datetime
-    questions: list[QuizQuestionStudentOut]
+    # Questions stay empty until the student starts: reading them first would
+    # sidestep both the time limit and the rule that a seen quiz is frozen.
+    started: bool = False
+    questions: list[QuizQuestionStudentOut] = Field(default_factory=list)
+
+
+class QuizSessionOut(QuizStudentDetailOut):
+    """A started quiz: the questions plus what is needed to resume it."""
+
+    answers: dict[str, str] = Field(default_factory=dict)
+    seconds_left: int | None = None  # None for an untimed quiz
 
 
 class QuizDraftQuestionOut(BaseModel):
@@ -194,6 +205,10 @@ class QuizGenerateResponse(BaseModel):
 class QuizAttemptCreateRequest(BaseModel):
     quiz_id: UUID
     answers: dict[UUID, str] = Field(default_factory=dict, max_length=100)
+
+
+class QuizProgressRequest(BaseModel):
+    answers: dict[UUID, str] = Field(max_length=100)
 
 
 class WeakTopicOut(BaseModel):

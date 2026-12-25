@@ -25,6 +25,19 @@ export async function getAdminUserSubjects(id) {
   return request(`/api/admin/users/${id}/subjects`);
 }
 
+/** GET /api/admin/users/:id/content — what a teacher owns, per subject. */
+export async function getUserContent(id) {
+  return request(`/api/admin/users/${id}/content`);
+}
+
+/** POST /api/admin/users/:id/transfer-content — new owner for one or all subjects. */
+export async function transferUserContent(id, { teacherId, subjectId }) {
+  return request(`/api/admin/users/${id}/transfer-content`, {
+    method: 'POST',
+    body: { teacher_id: teacherId, subject_id: subjectId || null },
+  });
+}
+
 /** GET /api/admin/subjects — all subjects. */
 export async function listAdminSubjects() {
   return request('/api/admin/subjects');

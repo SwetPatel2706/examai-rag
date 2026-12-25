@@ -18,13 +18,22 @@ import { useApi } from '@/lib/useApi';
 import { runWhenIdle } from '@/lib/idlePrefetch';
 import { preloadAdminSiblingsIdle } from '@/lib/lazyRoutes';
 import { toast } from '@/store/toastStore';
-import { createAdminUser, deleteAdminUser, getAdminUserSubjects, listAdminUsers, updateAdminUser } from '@/api/admin';
+import {
+  createAdminUser,
+  deleteAdminUser,
+  getAdminUserSubjects,
+  getUserContent,
+  listAdminUsers,
+  transferUserContent,
+  updateAdminUser,
+} from '@/api/admin';
 import {
   ActionErrorBanner,
   Field,
   FormError,
   RoleBadge,
 } from './common';
+import TransferContentDialog from './TransferContentDialog';
 
 function AddUserDialog({ open, onOpenChange, onCreate }) {
   const [email, setEmail] = useState('');
@@ -275,6 +284,7 @@ export default function AdminUsers() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editUser, setEditUser] = useState(null);
   const [expandedUserId, setExpandedUserId] = useState(null);
+  const [transfer, setTransfer] = useState(null); // { teacher, content, thenDelete }
 
   // Debounced server-side search: one request per pause, not per keystroke.
   React.useEffect(() => {
@@ -335,11 +345,27 @@ export default function AdminUsers() {
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   async function handleDelete(u) {
-    const ok = window.confirm(`Delete "${u.name}" (${u.email})? This removes them for all subjects.`);
-    if (!ok) return;
     await run(async () => {
+      // A teacher's materials and quizzes need a new owner before they go.
+      const content = u.role === 'teacher' ? await getUserContent(u.id) : [];
+      if (content.length > 0) {
+        setTransfer({ teacher: u, content, thenDelete: true });
+        return;
+      }
+      const consequence = u.role === 'student'
+        ? 'Their quiz results and flashcards are deleted too.'
+        : 'This removes them from all subjects.';
+      if (!window.confirm(`Delete "${u.name}" (${u.email})? ${consequence}`)) return;
       await deleteAdminUser(u.id);
       toast.success('User deleted');
+    }, { rethrow: false });
+  }
+
+  async function openTransfer(u) {
+    await run(async () => {
+      const content = await getUserContent(u.id);
+      if (content.length > 0) setTransfer({ teacher: u, content, thenDelete: false });
+      else toast.success(`${u.name} has no materials or quizzes to transfer`);
     }, { rethrow: false });
   }
 
@@ -482,6 +508,15 @@ export default function AdminUsers() {
                       <tr className="bg-surface-container-low/50">
                         <td colSpan={3} className="px-sp-md py-sp-sm">
                           <UserSubjectList userId={u.id} role={u.role} />
+                          {u.role === 'teacher' && (
+                            <button
+                              type="button"
+                              onClick={() => openTransfer(u)}
+                              className="mb-2 font-label-md text-label-md text-primary hover:underline"
+                            >
+                              Transfer materials and quizzes…
+                            </button>
+                          )}
                         </td>
                       </tr>
                     )}
@@ -510,6 +545,19 @@ export default function AdminUsers() {
           });
         }}
       />
+      {transfer && (
+        <TransferContentDialog
+          {...transfer}
+          onClose={() => setTransfer(null)}
+          onSubmit={async (choice) => {
+            await run(async () => {
+              await transferUserContent(transfer.teacher.id, choice);
+              if (transfer.thenDelete) await deleteAdminUser(transfer.teacher.id);
+              toast.success(transfer.thenDelete ? 'Content transferred and user deleted' : 'Content transferred');
+            });
+          }}
+        />
+      )}
       <EditUserDialog
         user={editUser}
         onClose={() => setEditUser(null)}

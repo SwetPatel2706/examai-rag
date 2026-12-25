@@ -1,10 +1,13 @@
+import logging
+import uuid
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db.session import get_db
-from app.auth.dependencies import get_current_user, security
-from fastapi.security import HTTPAuthorizationCredentials
+from app.auth.dependencies import get_current_user
 from app.auth.supabase_client import (
     SupabaseRateLimitError,
     SupabaseUpstreamError,
@@ -15,11 +18,17 @@ from app.schemas.auth import LoginRequest, LoginResponse, UserProfileResponse
 from app.schemas.common import StandardResponse
 import httpx
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
+# Logout must work with an expired (or absent) access token, so it cannot use
+# the strict bearer dependency.
+_optional_bearer = HTTPBearer(auto_error=False)
+
 # The refresh token is an HttpOnly cookie (JS can never read it), scoped to
-# /api/auth so it is only sent to login/refresh/logout. Secure only over
-# HTTPS; local dev (http://localhost) must leave it off.
+# /api/auth so it is only sent to login/refresh/logout. Secure/SameSite come
+# from settings (see Settings.refresh_cookie_samesite).
 REFRESH_COOKIE_NAME = "examai_refresh"
 REFRESH_COOKIE_PATH = "/api/auth"
 REFRESH_COOKIE_MAX_AGE = 60 * 60 * 24 * 30  # 30 days, Supabase session lifetime
@@ -31,14 +40,23 @@ def _set_refresh_cookie(response: Response, refresh_token: str) -> None:
         value=refresh_token,
         max_age=REFRESH_COOKIE_MAX_AGE,
         httponly=True,
-        secure=settings.APP_ENV == "production",
-        samesite="lax",
+        secure=settings.refresh_cookie_secure,
+        samesite=settings.refresh_cookie_samesite,
         path=REFRESH_COOKIE_PATH,
     )
 
 
 def _clear_refresh_cookie(response: Response) -> None:
-    response.delete_cookie(REFRESH_COOKIE_NAME, path=REFRESH_COOKIE_PATH)
+    # Attributes must match the ones used to set it: browsers ignore a
+    # cross-site Set-Cookie that is not SameSite=None; Secure.
+    response.delete_cookie(
+        REFRESH_COOKIE_NAME,
+        path=REFRESH_COOKIE_PATH,
+        httponly=True,
+        secure=settings.refresh_cookie_secure,
+        samesite=settings.refresh_cookie_samesite,
+    )
+
 
 @router.post("/login", response_model=StandardResponse)
 async def login(request_body: LoginRequest, response: Response, db: Session = Depends(get_db)):
@@ -65,7 +83,6 @@ async def login(request_body: LoginRequest, response: Response, db: Session = De
             detail="Authentication service unavailable. Please check your Supabase project status or network connection.",
         ) from e
 
-    import uuid
     # Fetch corresponding database profile
     try:
         user_uuid = uuid.UUID(auth_data["user"]["id"])
@@ -134,21 +151,20 @@ async def refresh(request: Request, response: Response):
 @router.post("/logout", response_model=StandardResponse)
 async def logout(
     response: Response,
-    current_user: User = Depends(get_current_user),
-    credentials: HTTPAuthorizationCredentials = Depends(security)
+    credentials: HTTPAuthorizationCredentials | None = Depends(_optional_bearer),
 ):
-    """Logout endpoint. Client deletes JWT token; server clears the refresh
-    cookie and returns OK."""
-    try:
-        await supabase_auth.logout(credentials.credentials)
-    except Exception as e:
-        import logging
-        logging.error(f"Logout failed on remote server: {type(e).__name__} {e}")
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Failed to log out from remote authentication server."
-        )
+    """Always clears the refresh cookie, then revokes the remote session on a
+    best-effort basis.
+
+    Failing here would leave the cookie in place, and the next page load would
+    silently sign the user back in.
+    """
     _clear_refresh_cookie(response)
+    if credentials is not None:
+        try:
+            await supabase_auth.logout(credentials.credentials)
+        except Exception as e:
+            logger.warning("Remote session revocation failed: %s %s", type(e).__name__, e)
     return StandardResponse.ok(data={"message": "Logged out successfully"})
 
 

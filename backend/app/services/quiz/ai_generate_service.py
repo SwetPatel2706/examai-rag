@@ -1,6 +1,7 @@
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.models.user import User
 from app.schemas.quiz import (
     QuizDraftQuestionOut,
@@ -24,9 +25,10 @@ class AIQuizGenerateService:
     def generate_draft(
         self, db: Session, user: User, request: QuizGenerateRequest
     ) -> list[QuizDraftQuestionOut]:
-        query = f"Create quiz questions about the topic '{request.topic}' from the supplied material."
-        chunks = self.retriever.retrieve_for(query, db, user, request.subject_id, request.material_ids)
-        context = build_context(chunks)
+        chunks = self.retriever.retrieve_for_generation(
+            request.topic, db, user, request.subject_id, request.material_ids
+        )
+        context = build_context(chunks, settings.RAG_GENERATION_MAX_CONTEXT_CHARS)
         if not context:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,

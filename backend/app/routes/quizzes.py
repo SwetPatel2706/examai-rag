@@ -81,15 +81,17 @@ def _student_detail_out(quiz: Quiz) -> QuizStudentDetailOut:
 
 @router.get("/quizzes", response_model=StandardResponse)
 def list_quizzes(
+    subject_id: UUID | None = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Teacher: all quizzes (draft + published) in subjects they teach.
-    Student: published quizzes only, in enrolled subjects."""
+    Student: published quizzes only, in enrolled subjects.
+    `subject_id` narrows the list to one subject the user belongs to."""
     if current_user.role == "teacher":
-        quizzes = list_teacher_quizzes(db, current_user)
+        quizzes = list_teacher_quizzes(db, current_user, subject_id)
     elif current_user.role == "student":
-        quizzes = list_student_quizzes(db, current_user)
+        quizzes = list_student_quizzes(db, current_user, subject_id)
     else:
         raise HTTPException(status_code=403, detail="Unknown role")
     return StandardResponse.ok(data=[_summary_out(q).model_dump(mode="json") for q in quizzes])

@@ -9,6 +9,7 @@ from typing import Optional, Tuple, List
 from app.models.user import User
 from app.models.material import Material
 from app.services.subject_service import check_subject_access, get_user_subjects
+from app.utils.sql import like_pattern
 from app.schemas.material import MaterialResponse, MaterialUpdateRequest
 
 class MaterialNotFoundError(Exception):
@@ -57,12 +58,12 @@ def get_materials(
         query = query.filter(Material.status == material_status)
 
     if search:
-        search_pattern = f"%{search}%"
+        search_pattern = like_pattern(search)
         query = query.filter(
             or_(
-                Material.filename.ilike(search_pattern),
-                Material.display_name.ilike(search_pattern),
-                Material.notes.ilike(search_pattern),
+                Material.filename.ilike(search_pattern, escape="\\"),
+                Material.display_name.ilike(search_pattern, escape="\\"),
+                Material.notes.ilike(search_pattern, escape="\\"),
             )
         )
 

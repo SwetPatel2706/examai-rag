@@ -3,6 +3,7 @@ from uuid import UUID
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.models.flashcard import Flashcard, FlashcardDeck
 from app.models.user import User
 from app.schemas.flashcard import FlashcardGenerationRequest, FlashcardLLMOutput
@@ -17,8 +18,9 @@ class FlashcardService:
         self.llm = llm or GeminiClient()
 
     def generate(self, db: Session, user: User, request: FlashcardGenerationRequest) -> FlashcardDeck:
-        chunks = self.retriever.retrieve_for("Create study flashcards from the selected material.", db, user, request.subject_id, request.material_ids)
-        context = build_context(chunks)
+        topic = request.title or "Key concepts, definitions, and important facts"
+        chunks = self.retriever.retrieve_for_generation(topic, db, user, request.subject_id, request.material_ids)
+        context = build_context(chunks, settings.RAG_GENERATION_MAX_CONTEXT_CHARS)
         if not context:
             raise HTTPException(status_code=409, detail="Selected materials have no searchable content yet.")
         prompt = (f"Create {request.card_count} concise study flashcards from only this context. "
@@ -42,7 +44,7 @@ class FlashcardService:
         deck = FlashcardDeck(student_id=user.id, subject_id=request.subject_id,
                              source_material_ids=[str(value) for value in request.material_ids],
                              title=request.title or "Generated flashcards")
-        deck.cards = [Flashcard(front=card.front, back=card.back, mastery_state="new") for card in output.cards]
+        deck.cards = [Flashcard(position=i, front=card.front, back=card.back, mastery_state="new") for i, card in enumerate(output.cards)]
         db.add(deck)
         db.commit()
         db.refresh(deck)

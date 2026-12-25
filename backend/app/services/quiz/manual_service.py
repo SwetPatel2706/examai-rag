@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.models.quiz import Quiz, QuizAttempt, QuizQuestion
 from app.models.user import User
-from app.schemas.quiz import QuizCreateRequest, QuizUpdateRequest
+from app.schemas.quiz import QuizCreateRequest, QuizQuestionInput, QuizUpdateRequest
 from app.services.subject_service import check_subject_access, get_user_subjects
 
 _IMMUTABLE_MESSAGE = (
@@ -46,8 +46,15 @@ def _require_editable(db: Session, quiz: Quiz) -> None:
 
 # ── Listing / retrieval ───────────────────────────────────────────────────────
 
-def list_teacher_quizzes(db: Session, user: User) -> list[Quiz]:
-    subject_ids = [s.id for s in get_user_subjects(db, user)]
+def _scoped_subject_ids(db: Session, user: User, subject_id: UUID | None) -> list[UUID]:
+    """The requested subject (403 without membership) or all of the user's."""
+    if subject_id is not None:
+        return [check_subject_access(db, subject_id, user).id]
+    return [s.id for s in get_user_subjects(db, user)]
+
+
+def list_teacher_quizzes(db: Session, user: User, subject_id: UUID | None = None) -> list[Quiz]:
+    subject_ids = _scoped_subject_ids(db, user, subject_id)
     if not subject_ids:
         return []
     return (
@@ -59,8 +66,8 @@ def list_teacher_quizzes(db: Session, user: User) -> list[Quiz]:
     )
 
 
-def list_student_quizzes(db: Session, user: User) -> list[Quiz]:
-    subject_ids = [s.id for s in get_user_subjects(db, user)]
+def list_student_quizzes(db: Session, user: User, subject_id: UUID | None = None) -> list[Quiz]:
+    subject_ids = _scoped_subject_ids(db, user, subject_id)
     if not subject_ids:
         return []
     return (
@@ -92,6 +99,10 @@ def get_student_quiz(db: Session, user: User, quiz_id: UUID) -> Quiz:
 
 # ── Teacher mutation flows ────────────────────────────────────────────────────
 
+def _build_questions(questions: list[QuizQuestionInput]) -> list[QuizQuestion]:
+    return [QuizQuestion(position=i, **q.model_dump()) for i, q in enumerate(questions)]
+
+
 def create_draft(db: Session, user: User, request: QuizCreateRequest) -> Quiz:
     check_subject_access(db, request.subject_id, user)
     quiz = Quiz(
@@ -102,7 +113,7 @@ def create_draft(db: Session, user: User, request: QuizCreateRequest) -> Quiz:
         status="draft",
         time_limit_seconds=request.time_limit_seconds,
     )
-    quiz.questions = [QuizQuestion(**question.model_dump()) for question in request.questions]
+    quiz.questions = _build_questions(request.questions)
     db.add(quiz)
     db.commit()
     db.refresh(quiz)
@@ -119,7 +130,7 @@ def update_draft(db: Session, user: User, quiz_id: UUID, request: QuizUpdateRequ
         quiz.time_limit_seconds = update_data["time_limit_seconds"]
     if "questions" in update_data and request.questions is not None:
         quiz.questions.clear()
-        quiz.questions = [QuizQuestion(**question.model_dump()) for question in request.questions]
+        quiz.questions = _build_questions(request.questions)
     db.add(quiz)
     db.commit()
     db.refresh(quiz)

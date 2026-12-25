@@ -204,10 +204,14 @@ def test_materials_include_teacher_attribution(db_session):
 
 def test_material_status_transitions(db_session):
     # 1. Create a processing material
+    teacher = User(id=uuid.uuid4(), email="t@example.com", role="teacher", name="T")
+    subject = Subject(id=uuid.uuid4(), name="Physics")
+    db_session.add_all([teacher, subject])
+    db_session.commit()
     m = Material(
         id=uuid.uuid4(),
-        subject_id=uuid.uuid4(),
-        teacher_id=uuid.uuid4(),
+        subject_id=subject.id,
+        teacher_id=teacher.id,
         filename="test.pdf",
         file_type="pdf",
         storage_path="path/test.pdf",

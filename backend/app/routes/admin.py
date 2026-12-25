@@ -8,12 +8,14 @@ sharing the same UUID — mirroring ``seed.py:provision_user``.
 import logging
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import require_admin
 from app.auth.supabase_client import supabase_auth
 from app.db.session import get_db
+from app.models.material import Material
 from app.models.subject import StudentSubject, Subject, SubjectTeacher
 from app.models.user import User
 from app.schemas.admin import (
@@ -26,12 +28,28 @@ from app.schemas.admin import (
 )
 from app.schemas.common import StandardResponse
 from app.schemas.subject import SubjectResponse
+from app.services.material_ingestion_service import MaterialAsset, cleanup_material_assets
+from app.utils.sql import like_pattern
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/admin", tags=["Admin"])
 
 MANAGEABLE_ROLES = ("teacher", "student")
+
+
+def _commit_unique(db: Session, conflict_detail: str) -> None:
+    """Commit, reporting a lost uniqueness race as 409 like the pre-check does."""
+    try:
+        db.commit()
+    except IntegrityError as e:
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, conflict_detail) from e
+
+
+def _material_assets(db: Session, *criteria) -> list[MaterialAsset]:
+    """Files/vectors the database cascade cannot reach; read before deleting."""
+    return [(m.id, m.storage_path) for m in db.query(Material.id, Material.storage_path).filter(*criteria)]
 
 
 # ── Users ────────────────────────────────────────────────────────────────────
@@ -52,10 +70,10 @@ def list_users(
     if role:
         query = query.filter(User.role == role)
     if search:
-        like = f"%{search.lower()}%"
-        query = query.filter((User.email.ilike(like)) | (User.name.ilike(like)))
+        like = like_pattern(search)
+        query = query.filter(User.email.ilike(like, escape="\\") | User.name.ilike(like, escape="\\"))
     total = query.count()
-    users = query.order_by(User.created_at.desc()).offset((page - 1) * size).limit(size).all()
+    users = query.order_by(User.created_at.desc(), User.id).offset((page - 1) * size).limit(size).all()
     items = [AdminUserResponse.model_validate(u).model_dump(mode="json") for u in users]
     pages = (total + size - 1) // size
     return StandardResponse.ok(data={"items": items, "total": total, "page": page, "pages": pages, "size": size})
@@ -93,12 +111,25 @@ async def create_user(
         user_uuid = uuid.UUID(sb_user["id"])
     except (KeyError, ValueError, TypeError) as e:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Auth provider returned an invalid user id") from e
+    already_existed = bool(sb_user.get("already_existed"))
+    if already_existed:
+        # The auth account outlived its profile. Adopt it, but only if it is
+        # truly unclaimed, and apply the password the admin just chose.
+        if db.query(User).filter(User.id == user_uuid).first():
+            raise HTTPException(status.HTTP_409_CONFLICT, "This auth account already belongs to another user")
+        try:
+            await supabase_auth.admin_set_password(str(user_uuid), body.password)
+        except Exception as e:
+            logger.warning("Supabase admin_set_password failed: %s %s", type(e).__name__, e)
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Failed to update the existing auth account") from e
     user = User(id=user_uuid, email=email, name=body.name, role=body.role)
     db.add(user)
     try:
         db.commit()
     except Exception:
         db.rollback()
+        if already_existed:
+            raise  # never delete an account this request did not create
         try:
             await supabase_auth.admin_delete_user(str(user_uuid))
         except Exception as cleanup_error:
@@ -141,6 +172,7 @@ def update_user(
 @router.delete("/users/{user_id}", response_model=StandardResponse)
 async def delete_user(
     user_id: uuid.UUID,
+    background_tasks: BackgroundTasks,
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
@@ -149,12 +181,14 @@ async def delete_user(
     user = db.query(User).filter(User.id == user_id).first()
     if not user or user.role not in MANAGEABLE_ROLES:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    assets = _material_assets(db, Material.teacher_id == user_id)
     # Bulk delete: the User model declares no ORM relationships and every
     # FK to users.id is ON DELETE CASCADE, so dependent rows are handled by
     # the database. Session sync is disabled since the loaded instance is
     # not touched again in this request.
     db.query(User).filter(User.id == user_id).delete(synchronize_session=False)
     db.commit()
+    background_tasks.add_task(cleanup_material_assets, assets)
     try:
         await supabase_auth.admin_delete_user(str(user_id))
     except Exception as e:
@@ -183,12 +217,12 @@ def create_subject(
     _admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    name = body.name.strip()
+    name = body.name
     if db.query(Subject).filter(Subject.name == name).first():
         raise HTTPException(status.HTTP_409_CONFLICT, "A subject with this name already exists")
     subject = Subject(name=name)
     db.add(subject)
-    db.commit()
+    _commit_unique(db, "A subject with this name already exists")
     db.refresh(subject)
     return StandardResponse.ok(data=SubjectResponse.model_validate(subject).model_dump(mode="json"))
 
@@ -203,12 +237,12 @@ def update_subject(
     subject = db.query(Subject).filter(Subject.id == subject_id).first()
     if not subject:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Subject not found")
-    name = body.name.strip()
+    name = body.name
     dup = db.query(Subject).filter(Subject.name == name, Subject.id != subject_id).first()
     if dup:
         raise HTTPException(status.HTTP_409_CONFLICT, "A subject with this name already exists")
     subject.name = name
-    db.commit()
+    _commit_unique(db, "A subject with this name already exists")
     db.refresh(subject)
     return StandardResponse.ok(data=SubjectResponse.model_validate(subject).model_dump(mode="json"))
 
@@ -216,14 +250,18 @@ def update_subject(
 @router.delete("/subjects/{subject_id}", response_model=StandardResponse)
 def delete_subject(
     subject_id: uuid.UUID,
+    background_tasks: BackgroundTasks,
     _admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    subject = db.query(Subject).filter(Subject.id == subject_id).first()
-    if not subject:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Subject not found")
-    db.delete(subject)
+    _get_subject_or_404(db, subject_id)
+    assets = _material_assets(db, Material.subject_id == subject_id)
+    # Bulk delete so the ON DELETE CASCADE foreign keys do the work. An ORM
+    # delete would first null out subject_id on materials/quizzes/decks,
+    # which is NOT NULL, and fail for any subject with content.
+    db.query(Subject).filter(Subject.id == subject_id).delete(synchronize_session=False)
     db.commit()
+    background_tasks.add_task(cleanup_material_assets, assets)
     return StandardResponse.ok(data={"message": "Subject deleted"})
 
 
@@ -260,7 +298,7 @@ def assign_teacher(
     exists = db.query(SubjectTeacher).filter_by(subject_id=subject_id, teacher_id=body.teacher_id).first()
     if not exists:
         db.add(SubjectTeacher(subject_id=subject_id, teacher_id=body.teacher_id))
-        db.commit()
+        _commit_unique(db, "The membership changed at the same time. Please try again.")
     return StandardResponse.ok(data={"message": "Teacher assigned"})
 
 
@@ -294,7 +332,7 @@ def enroll_student(
     exists = db.query(StudentSubject).filter_by(subject_id=subject_id, student_id=body.student_id).first()
     if not exists:
         db.add(StudentSubject(subject_id=subject_id, student_id=body.student_id))
-        db.commit()
+        _commit_unique(db, "The membership changed at the same time. Please try again.")
     return StandardResponse.ok(data={"message": "Student enrolled"})
 
 

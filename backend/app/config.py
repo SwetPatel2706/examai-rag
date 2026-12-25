@@ -1,5 +1,5 @@
 import re
-from typing import List
+from typing import List, Literal
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -36,7 +36,41 @@ class Settings(BaseSettings):
     )
 
     APP_ENV: str = "local"
+    LOG_LEVEL: str = "info"
     CORS_ORIGINS: str = "http://localhost:5173"
+
+    @field_validator("LOG_LEVEL", mode="after")
+    @classmethod
+    def normalize_log_level(cls, v: str) -> str:
+        level = v.strip().upper()
+        if level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
+            raise ValueError("LOG_LEVEL must be debug, info, warning, error, or critical")
+        return level
+
+    # SameSite policy of the refresh cookie. Unset = "none" in production and
+    # "lax" elsewhere: two *.onrender.com services are cross-site to each
+    # other (onrender.com is on the Public Suffix List), so "lax" would never
+    # be sent and every reload would log the user out. Set "lax" explicitly
+    # when the frontend and API share a registrable domain.
+    REFRESH_COOKIE_SAMESITE: Literal["lax", "strict", "none"] | None = None
+
+    @field_validator("REFRESH_COOKIE_SAMESITE", mode="before")
+    @classmethod
+    def blank_samesite_means_default(cls, v):
+        if isinstance(v, str):
+            return v.strip().lower() or None
+        return v
+
+    @property
+    def refresh_cookie_samesite(self) -> Literal["lax", "strict", "none"]:
+        if self.REFRESH_COOKIE_SAMESITE:
+            return self.REFRESH_COOKIE_SAMESITE
+        return "none" if self.APP_ENV == "production" else "lax"
+
+    @property
+    def refresh_cookie_secure(self) -> bool:
+        # Browsers reject SameSite=None cookies that are not Secure.
+        return self.APP_ENV == "production" or self.refresh_cookie_samesite == "none"
 
     @property
     def cors_origins_list(self) -> List[str]:
@@ -93,6 +127,10 @@ class Settings(BaseSettings):
     # ge=1: at least one result; le=20: avoid runaway context windows.
     RAG_TOP_K: int = Field(default=5, ge=1, le=20)
     RAG_MAX_CONTEXT_CHARS: int = Field(default=18000, ge=1000, le=100000)
+    # Quiz/flashcard generation needs breadth across the selected materials,
+    # not just the few closest chunks a single question needs.
+    RAG_GENERATION_TOP_K: int = Field(default=16, ge=1, le=60)
+    RAG_GENERATION_MAX_CONTEXT_CHARS: int = Field(default=45000, ge=1000, le=200000)
 
     # ── Analytics policies (documented, tunable after demo data) ───────────
     # At-risk rule: a student is assessed once they have at least one attempt
@@ -107,7 +145,7 @@ class Settings(BaseSettings):
 
     # ── Gemini ────────────────────────────────────────────────────────────
     GEMINI_API_KEY: str
-    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
     GEMINI_TIMEOUT_MS: int = Field(default=30000, ge=1000)
     # Opt-in local-dev debugging: logs LLM structured-output responses
     # (truncated, redacted). Forced off in any non-local APP_ENV.

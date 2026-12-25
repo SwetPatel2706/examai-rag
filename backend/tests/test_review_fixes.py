@@ -224,8 +224,8 @@ def test_seed_reconciles_existing_material_and_quiz_fields():
         time_limit_seconds=600,
     )
     quiz.questions = [
-        QuizQuestion(question_text="Q1", options=["A", "B"], correct_option="A", seed_key="Algorithms::q0"),
-        QuizQuestion(question_text="Q2", options=["C", "D"], correct_option="C", seed_key="Algorithms::q1"),
+        QuizQuestion(position=0, question_text="Q1", options=["A", "B"], correct_option="A", seed_key="Algorithms::q0"),
+        QuizQuestion(position=1, question_text="Q2", options=["C", "D"], correct_option="C", seed_key="Algorithms::q1"),
     ]
     session.add(quiz)
     session.commit()

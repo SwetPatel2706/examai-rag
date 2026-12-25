@@ -20,16 +20,20 @@ class RetrievedChunk:
 
 def authorize_materials(db: Session, user: User, subject_id: UUID, material_ids: list[UUID]) -> dict[UUID, dict]:
     """403 unless every material is ready and in the subject. Returns each
-    material's current attribution, keyed by id in the order requested."""
+    material's current attribution, keyed by id in the order requested.
+
+    Ends the transaction: Qdrant and Gemini calls follow, and holding one of
+    the few pooled connections through them would block other requests."""
     check_subject_access(db, subject_id, user)
     requested = list(dict.fromkeys(material_ids))
     ready = {
-        material.id: {"teacher_name": material.teacher.name, "filename": material.filename}
+        material.id: {"teacher_name": material.teacher.name or material.teacher.email, "filename": material.filename}
         for material in db.query(Material)
         .options(joinedload(Material.teacher))
         .filter(Material.id.in_(requested), Material.subject_id == subject_id, Material.status == "ready")
         .all()
     }
+    db.commit()
     if set(requested) != set(ready):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

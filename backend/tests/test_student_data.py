@@ -4,17 +4,9 @@ import datetime
 import uuid
 
 import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
-from app.auth.dependencies import get_current_user
 from app.auth.supabase_client import supabase_auth
-from app.db.base import Base
-from app.db.session import get_db
-from app.main import app
 from app.models.material import Material
 from app.models.quiz import Quiz, QuizAttempt, QuizSession
 from app.models.subject import StudentSubject, SubjectTeacher
@@ -23,25 +15,12 @@ from conftest import make_attempt, make_material, make_quiz, make_subject, make_
 
 
 @pytest.fixture
-def ctx(monkeypatch):
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(bind=engine, autoflush=False)
-
-    def override_get_db():
-        with factory() as session:
-            yield session
-
+def ctx(ctx, monkeypatch):
     async def fake_delete(user_id):
         return None
 
     monkeypatch.setattr(supabase_auth, "admin_delete_user", fake_delete)
-    app.dependency_overrides[get_db] = override_get_db
-    db = factory()
-    yield TestClient(app, raise_server_exceptions=False), db
-    db.close()
-    app.dependency_overrides.pop(get_db, None)
-    app.dependency_overrides.pop(get_current_user, None)
+    return ctx
 
 
 @pytest.fixture

@@ -31,6 +31,8 @@ const MAX_FILE_MB = 25;
 const STATUS_BADGE = {
   processing: { label: 'Processing', cls: 'bg-primary-fixed text-primary' },
   ready: { label: 'Ready', cls: 'bg-tertiary-fixed/30 text-tertiary' },
+  // Cut off by a server restart; Retry starts it again.
+  stalled: { label: 'Interrupted', cls: 'bg-error-container text-error' },
   failed: { label: 'Failed', cls: 'bg-error-container text-error' },
   deleting: { label: 'Deleting', cls: 'bg-surface-container-high text-on-surface-variant' },
 };
@@ -87,7 +89,7 @@ export default function TeacherMaterials() {
   }, [responsePages]);
 
   // Poll ingestion status for any 'processing' materials.
-  const processingIds = materials.filter((m) => m.status === 'processing').map((m) => m.id);
+  const processingIds = materials.filter((m) => m.status === 'processing' && !m.stalled).map((m) => m.id);
   const processingKey = processingIds.join(',');
   const { reload: reloadMaterials } = materialsApi;
   useEffect(() => {
@@ -96,7 +98,7 @@ export default function TeacherMaterials() {
       try {
         const ids = processingKey.split(',').filter(Boolean);
         const statuses = await Promise.all(ids.map(getMaterialStatus));
-        if (statuses.some((s) => s.status !== 'processing')) reloadMaterials();
+        if (statuses.some((s) => s.status !== 'processing' || s.stalled)) reloadMaterials();
       } catch {
         // transient poll failure — keep polling
       }
@@ -316,7 +318,7 @@ export default function TeacherMaterials() {
                   {materials.map((mat) => {
                     const typeConfig = getTypeConfig(mat.fileType);
                     const isOwn = mat.teacherId === user?.id;
-                    const badge = STATUS_BADGE[mat.status] ?? { label: mat.status || 'Unknown', cls: 'bg-surface-container-high text-on-surface-variant' };
+                    const badge = STATUS_BADGE[mat.stalled ? 'stalled' : mat.status] ?? { label: mat.status || 'Unknown', cls: 'bg-surface-container-high text-on-surface-variant' };
                     const subjectName = subjects.find((s) => s.subjectId === mat.subjectId)?.name || 'Unknown';
                     return (
                       <tr key={mat.id} className="hover:bg-surface-container-low transition-colors group">
@@ -352,7 +354,7 @@ export default function TeacherMaterials() {
                                 <span className="material-symbols-outlined text-[18px]">download</span>
                               </button>
                             )}
-                            {isOwn && mat.status === 'failed' && (
+                            {isOwn && (mat.status === 'failed' || mat.stalled) && (
                               <button
                                 onClick={() => handleRetry(mat)}
                                 title="Retry ingestion"

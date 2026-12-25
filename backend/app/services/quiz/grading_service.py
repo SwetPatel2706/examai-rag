@@ -2,9 +2,9 @@ from uuid import UUID
 
 from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
-from app.models.quiz import QuizAttempt, QuizQuestion
+from app.models.quiz import Quiz, QuizAttempt, QuizQuestion
 from app.models.user import User
 from app.schemas.quiz import (
     QuizAttemptQuestionResult,
@@ -117,8 +117,11 @@ def list_own_attempts(
     if quiz_id is not None:
         query = query.filter(QuizAttempt.quiz_id == quiz_id)
     total = query.count()
+    # serialize_attempt reads the quiz, its questions and its subject.
+    quiz = joinedload(QuizAttempt.quiz)
     items = (
-        query.order_by(QuizAttempt.submitted_at.desc(), QuizAttempt.id.desc())
+        query.options(quiz.selectinload(Quiz.questions), quiz.joinedload(Quiz.subject))
+        .order_by(QuizAttempt.submitted_at.desc(), QuizAttempt.id.desc())
         .offset((page - 1) * size)
         .limit(size)
         .all()

@@ -7,12 +7,9 @@ from io import BytesIO
 import httpx
 import pytest
 from fastapi import HTTPException
-from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from qdrant_client import QdrantClient
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
 from app.auth.dependencies import get_current_user
 from app.auth.supabase_client import (
@@ -22,8 +19,6 @@ from app.auth.supabase_client import (
     supabase_auth,
 )
 from app.config import Settings, settings
-from app.db.base import Base
-from app.db.session import get_db
 from app.main import app
 from app.models.flashcard import Flashcard, FlashcardDeck
 from app.models.material import Material
@@ -47,42 +42,8 @@ from conftest import (
     mock_auth,
     question_payload,
     quiz_payload,
+    seed_class,
 )
-
-
-@pytest.fixture
-def ctx():
-    engine = create_engine(
-        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
-    )
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(bind=engine, autoflush=False)
-
-    def override_get_db():
-        db = factory()
-        try:
-            yield db
-        finally:
-            db.close()
-
-    app.dependency_overrides[get_db] = override_get_db
-    db = factory()
-    yield TestClient(app, raise_server_exceptions=False), db
-    db.close()
-    app.dependency_overrides.pop(get_db, None)
-    app.dependency_overrides.pop(get_current_user, None)
-
-
-def seed_class(db):
-    teacher = make_user(db, "teacher", "t@examai.com")
-    student = make_user(db, "student", "s@examai.com")
-    subject = make_subject(db)
-    db.add_all([
-        SubjectTeacher(subject_id=subject.id, teacher_id=teacher.id),
-        StudentSubject(subject_id=subject.id, student_id=student.id),
-    ])
-    db.commit()
-    return teacher, student, subject
 
 
 class FakeStorage:

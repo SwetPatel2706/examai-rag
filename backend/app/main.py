@@ -23,20 +23,10 @@ from app.routes import (
 )
 from app.schemas.common import StandardResponse
 from app.utils.body_limit import BodySizeLimitMiddleware
+from app.utils.logging import configure_logging, request_id_var
 
 
-def _configure_logging() -> None:
-    """Emit the ``app.*`` loggers at LOG_LEVEL. Only our own namespace is
-    touched, so third-party loggers (httpx logs full URLs) stay quiet."""
-    app_logger = logging.getLogger("app")
-    app_logger.setLevel(settings.LOG_LEVEL)
-    if not app_logger.handlers:
-        handler = logging.StreamHandler()
-        handler.setFormatter(logging.Formatter("%(levelname)s:     %(name)s: %(message)s"))
-        app_logger.addHandler(handler)
-
-
-_configure_logging()
+configure_logging(settings.LOG_LEVEL)
 logger = logging.getLogger(__name__)
 
 
@@ -68,6 +58,7 @@ app.add_middleware(BodySizeLimitMiddleware)
 async def add_request_id_and_timing(request: Request, call_next):
     request_id = str(uuid.uuid4())
     request.state.request_id = request_id
+    request_id_var.set(request_id)
     start_time = time.time()
 
     try:
@@ -76,8 +67,7 @@ async def add_request_id_and_timing(request: Request, call_next):
         # Handled here rather than by Starlette's outermost error handler,
         # which sits outside CORSMiddleware: without CORS headers the browser
         # hides the 500 and the UI can only report a network failure.
-        logger.exception("Unhandled error on %s %s", request.method, request.url.path,
-                         extra={"request_id": request_id})
+        logger.exception("Unhandled error on %s %s", request.method, request.url.path)
         response = await global_exception_handler(request, exc)
 
     process_time = time.time() - start_time

@@ -1,5 +1,6 @@
 import json
 import logging
+from functools import lru_cache
 from typing import TypeVar
 
 from pydantic import BaseModel
@@ -33,19 +34,24 @@ class StructuredOutputError(ValueError):
         self.raw_response = raw_response
 
 
+@lru_cache(maxsize=1)
+def _shared_client():
+    """One client for the process, so connections to Gemini are reused."""
+    from google import genai
+    from google.genai import types
+
+    return genai.Client(
+        api_key=settings.GEMINI_API_KEY,
+        http_options=types.HttpOptions(timeout=settings.GEMINI_TIMEOUT_MS),
+    )
+
+
 class GeminiClient:
     """Small adapter kept separate so RAG services are easy to test."""
 
     def __init__(self, client=None, model: str | None = None):
         self.model = model or settings.GEMINI_MODEL
-        if client is None:
-            from google import genai
-            from google.genai import types
-            client = genai.Client(
-                api_key=settings.GEMINI_API_KEY,
-                http_options=types.HttpOptions(timeout=settings.GEMINI_TIMEOUT_MS)
-            )
-        self.client = client
+        self.client = client or _shared_client()
 
     def generate_json(self, prompt: str, schema: type[T]) -> T:
         from google.genai import types
@@ -62,7 +68,7 @@ class GeminiClient:
         text = getattr(response, "text", None)
         _log_llm_response(self.model, text or "<empty>")
         if not text:
-            raise ValueError("Gemini returned an empty response")
+            raise StructuredOutputError("The response was empty", "")
         try:
             return schema.model_validate(json.loads(text))
         except Exception as exc:

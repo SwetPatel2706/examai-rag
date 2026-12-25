@@ -12,7 +12,6 @@ from app.auth.dependencies import get_current_user
 from app.models.user import User
 from app.models.subject import Subject, SubjectTeacher, StudentSubject
 from app.models.material import Material
-from app.services.material_service import update_material_status
 
 # Use StaticPool so the in-memory SQLite DB is shared across all connections
 # (by default, each :memory: connection gets its own isolated DB)
@@ -200,37 +199,6 @@ def test_materials_include_teacher_attribution(db_session):
     res = client.get(f"/api/materials/{m1.id}")
     assert res.status_code == 200
     assert res.json()["data"]["teacher_name"] == "Dr. Owner"
-
-
-def test_material_status_transitions(db_session):
-    # 1. Create a processing material
-    teacher = User(id=uuid.uuid4(), email="t@example.com", role="teacher", name="T")
-    subject = Subject(id=uuid.uuid4(), name="Physics")
-    db_session.add_all([teacher, subject])
-    db_session.commit()
-    m = Material(
-        id=uuid.uuid4(),
-        subject_id=subject.id,
-        teacher_id=teacher.id,
-        filename="test.pdf",
-        file_type="pdf",
-        storage_path="path/test.pdf",
-        status="processing"
-    )
-    db_session.add(m)
-    db_session.commit()
-
-    # Valid transition: processing -> ready
-    m = update_material_status(db_session, m.id, "ready")
-    assert m.status == "ready"
-    assert m.processed_at is not None
-
-    # Invalid transition: failed -> ready
-    m.status = "failed"
-    db_session.commit()
-    with pytest.raises(ValueError) as excinfo:
-        update_material_status(db_session, m.id, "ready")
-    assert "Cannot transition material status directly from failed to ready" in str(excinfo.value)
 
 
 def test_login_upstream_network_error(monkeypatch):

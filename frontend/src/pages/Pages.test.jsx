@@ -143,6 +143,8 @@ describe('TeacherMaterials', () => {
     signIn('teacher', 't1');
     let rows = [
       material({ id: 'm1', filename: 'Mine.pdf', status: 'failed' }),
+      material({ id: 'm4', filename: 'Stuck.pdf', status: 'processing', stalled: true }),
+      material({ id: 'm5', filename: 'Running.pdf', status: 'processing' }),
       material({ id: 'm2', filename: 'Theirs.pdf', status: 'failed', teacher_id: 't2', teacher_name: 'Dr. Nair' }),
     ];
     serve({
@@ -153,6 +155,8 @@ describe('TeacherMaterials', () => {
     show(<TeacherMaterials />);
     expect(await screen.findByRole('button', { name: 'Retry Mine.pdf' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Retry Theirs.pdf' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry Stuck.pdf' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry Running.pdf' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Click to upload/ }));
     const dialog = await screen.findByRole('dialog');

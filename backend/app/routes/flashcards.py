@@ -14,7 +14,12 @@ from app.schemas.flashcard import (
     FlashcardMasteryUpdate,
     FlashcardResponse,
 )
-from app.services.flashcards.generate_service import FlashcardService, get_owned_card, get_owned_deck
+from app.services.flashcards.generate_service import (
+    FlashcardService,
+    get_owned_card,
+    get_owned_deck,
+    list_own_decks,
+)
 
 router = APIRouter(prefix="/api", tags=["Flashcards"])
 
@@ -31,9 +36,7 @@ def generate_deck(request: FlashcardGenerationRequest, current_user: User = Depe
 
 @router.get("/flashcard-decks", response_model=StandardResponse)
 def list_decks(current_user: User = Depends(require_student), db: Session = Depends(get_db)):
-    from app.models.flashcard import FlashcardDeck
-    decks = db.query(FlashcardDeck).filter(FlashcardDeck.student_id == current_user.id).order_by(FlashcardDeck.created_at.desc()).all()
-    return StandardResponse.ok(data=[_deck_response(deck) for deck in decks])
+    return StandardResponse.ok(data=[_deck_response(deck) for deck in list_own_decks(db, current_user)])
 
 
 @router.get("/flashcard-decks/{deck_id}", response_model=StandardResponse)

@@ -1,7 +1,7 @@
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.config import settings
 from app.models.flashcard import Flashcard, FlashcardDeck
@@ -49,6 +49,17 @@ class FlashcardService:
         db.commit()
         db.refresh(deck)
         return deck
+
+
+def list_own_decks(db: Session, user: User) -> list[FlashcardDeck]:
+    """The student's decks with their cards, newest first."""
+    return (
+        db.query(FlashcardDeck)
+        .options(selectinload(FlashcardDeck.cards))
+        .filter(FlashcardDeck.student_id == user.id)
+        .order_by(FlashcardDeck.created_at.desc())
+        .all()
+    )
 
 
 def get_owned_deck(db: Session, user: User, deck_id: UUID) -> FlashcardDeck:

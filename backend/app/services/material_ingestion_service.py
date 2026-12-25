@@ -1,10 +1,12 @@
 import asyncio
 import logging
+from datetime import datetime, timezone
 from uuid import UUID, uuid4
 from fastapi import HTTPException
 from fastapi.concurrency import run_in_threadpool
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
-from app.models.material import Material
+from app.models.material import STALLED_AFTER, Material
 from app.models.user import User
 from app.services.material_service import get_material_by_id
 from app.services.subject_service import check_subject_access
@@ -46,7 +48,7 @@ async def upload_material(db: Session, user: User, subject_id: UUID, filename: s
 
 
 async def retry_material(db: Session, user: User, material_id: UUID, *, storage=None, pipeline=None) -> Material:
-    """Re-run ingestion of a failed material from its stored source file."""
+    """Re-run ingestion of a failed or stalled material from its stored file."""
     storage_path, version = await run_in_threadpool(_begin_retry, db, user, material_id)
     try:
         data = await (storage or StorageClient()).download(storage_path)
@@ -112,7 +114,8 @@ def _create_material(db: Session, user: User, subject_id: UUID, filename: str, e
     material_id = uuid4()
     material = Material(id=material_id, subject_id=subject_id, teacher_id=user.id, filename=filename,
                         file_type=extension, storage_path=safe_storage_path(material_id, filename),
-                        status="processing", ingestion_version=1)
+                        status="processing", ingestion_version=1,
+                        processing_started_at=datetime.now(timezone.utc))
     db.add(material)
     db.commit()
     return material.id, material.storage_path, material.ingestion_version
@@ -140,22 +143,30 @@ def start_retry(db: Session, material: Material, user: User) -> int:
     if user.role != "teacher" or material.teacher_id != user.id:
         raise HTTPException(status_code=403, detail="Only the owning teacher can retry ingestion")
     version = material.ingestion_version + 1
+    now = datetime.now(timezone.utc)
+    # A run cut off by a restart never reaches "failed". If it is in fact
+    # still going, the new version makes its result stale.
+    stalled = and_(
+        Material.status == "processing",
+        func.coalesce(Material.processing_started_at, Material.uploaded_at) < now - STALLED_AFTER,
+    )
     # Compare-and-set: of two simultaneous retries only one may proceed.
     claimed = (
         db.query(Material)
         .filter(
             Material.id == material.id,
-            Material.status == "failed",
+            or_(Material.status == "failed", stalled),
             Material.ingestion_version == material.ingestion_version,
         )
         .update(
-            {"ingestion_version": version, "status": "processing", "processed_at": None},
+            {"ingestion_version": version, "status": "processing", "processed_at": None,
+             "processing_started_at": now},
             synchronize_session=False,
         )
     )
     db.commit()
     if not claimed:
-        raise HTTPException(status_code=409, detail="Only failed materials can be retried")
+        raise HTTPException(status_code=409, detail="This material is still being processed or is already done")
     return version
 
 def mark_deleting(db: Session, material: Material, user: User) -> int:

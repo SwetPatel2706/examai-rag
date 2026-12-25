@@ -25,13 +25,18 @@ os.environ.update({
 })
 
 import pytest
-from sqlalchemy import event
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from app.models.material import Material
 from app.models.quiz import Quiz, QuizAttempt, QuizQuestion
-from app.models.subject import Subject
+from app.models.subject import StudentSubject, Subject, SubjectTeacher
 from app.models.user import User
+from app.db.base import Base
+from app.db.session import get_db
 from app.main import app
 from app.auth.dependencies import get_current_user
 from app.auth.rate_limits import ALL_LIMITERS
@@ -153,3 +158,40 @@ def quiz_payload(subject_id, topic: str = "Math Basics", source: str = "manual",
             question_payload("What is 3+3?", ["5", "6", "7", "8"], "6", "Arithmetic", "medium"),
         ],
     }
+
+
+@pytest.fixture
+def ctx():
+    """(client, session) on a fresh in-memory database."""
+    engine = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, autoflush=False)
+
+    def override_get_db():
+        db = factory()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    db = factory()
+    yield TestClient(app, raise_server_exceptions=False), db
+    db.close()
+    app.dependency_overrides.pop(get_db, None)
+    app.dependency_overrides.pop(get_current_user, None)
+
+
+def seed_class(db):
+    """A teacher and a student in one subject."""
+    teacher = make_user(db, "teacher", "t@examai.com")
+    student = make_user(db, "student", "s@examai.com")
+    subject = make_subject(db)
+    db.add_all([
+        SubjectTeacher(subject_id=subject.id, teacher_id=teacher.id),
+        StudentSubject(subject_id=subject.id, student_id=student.id),
+    ])
+    db.commit()
+    return teacher, student, subject

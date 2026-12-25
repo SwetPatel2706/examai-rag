@@ -64,14 +64,14 @@ export default function Login() {
 
           {location.search?.includes('expired=1') && (
             <div role="alert" className="mb-sp-md p-sp-md bg-error-container text-error rounded-2xl flex items-center gap-2 font-label-md">
-              <span className="material-symbols-outlined text-[20px]">timer_off</span>
+              <span aria-hidden="true" className="material-symbols-outlined text-[20px]">timer_off</span>
               <span>Your session expired. Please log in again.</span>
             </div>
           )}
 
           {error && (
             <div role="alert" className="mb-sp-md p-sp-md bg-error-container text-error rounded-2xl flex items-center gap-2 font-label-md">
-              <span className="material-symbols-outlined text-[20px]">error</span>
+              <span aria-hidden="true" className="material-symbols-outlined text-[20px]">error</span>
               <span>{error}</span>
             </div>
           )}

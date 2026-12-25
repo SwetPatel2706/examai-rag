@@ -307,7 +307,7 @@ def test_admin_create_user_supabase_failure_leaves_no_row(db_session, monkeypatc
 
 def test_admin_create_user_db_conflict_cleans_up_supabase_user(db_session, monkeypatch):
     """If the local commit fails after Supabase creation, the orphan auth
-    account must be deleted and the commit error re-raised (500)."""
+    account must be deleted and the conflict reported."""
     client = TestClient(app, raise_server_exceptions=False)
     admin = make_user(db_session, "admin", "admin@examai.local")
     mock_auth(admin)
@@ -329,7 +329,7 @@ def test_admin_create_user_db_conflict_cleans_up_supabase_user(db_session, monke
         "/api/admin/users",
         json={"email": "other@examai.com", "name": "Other", "role": "teacher", "password": "Password123!"},
     )
-    assert res.status_code == 500
+    assert res.status_code == 409
     assert cleaned_up == [str(existing.id)]
     assert db_session.query(User).filter(User.email == "other@examai.com").count() == 0
 

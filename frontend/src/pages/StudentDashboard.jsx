@@ -101,7 +101,7 @@ export default function StudentDashboard() {
               onClick={() => navigateWithIntent(navigate, '/student/chat')}
               className="h-12 px-8 bg-white text-primary font-label-md text-label-md rounded-full flex items-center gap-2 hover:scale-95 transition-all duration-150 shadow-lg shadow-black/10"
             >
-              <span className="material-symbols-outlined text-[20px]" style={{ fontVariationSettings: "'FILL' 1" }}>chat_bubble</span>
+              <span aria-hidden="true" className="material-symbols-outlined text-[20px]" style={{ fontVariationSettings: "'FILL' 1" }}>chat_bubble</span>
               Ask ExamAI a Question
             </button>
           </div>
@@ -141,7 +141,7 @@ export default function StudentDashboard() {
                 >
                   {/* Color banner instead of external image */}
                   <div className="h-24 w-full bg-gradient-to-br from-primary-fixed to-secondary-container flex items-center justify-center">
-                    <span className="material-symbols-outlined text-primary text-[40px]">menu_book</span>
+                    <span aria-hidden="true" className="material-symbols-outlined text-primary text-[40px]">menu_book</span>
                   </div>
                   <div className="p-sp-md">
                     <h3 className="font-headline-md text-[18px] text-on-background mb-1">{subject.name}</h3>

@@ -15,7 +15,7 @@ export default function TopAppBar({ searchPlaceholder = 'Search…', searchValue
     <header className="fixed top-0 left-0 lg:left-64 right-0 w-full lg:w-[calc(100%-16rem)] h-16 bg-surface/80 backdrop-blur-md z-40 pl-16 pr-sp-md lg:px-sp-lg gap-sp-md flex items-center justify-between border-b border-outline-variant/10">
       <div className="flex-1 max-w-xl">
         <div className="relative group">
-          <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant">
+          <span aria-hidden="true" className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant">
             search
           </span>
           <input

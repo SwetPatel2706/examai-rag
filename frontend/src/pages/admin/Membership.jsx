@@ -141,7 +141,7 @@ export default function AdminMembership() {
           </Field>
           <Field label="Find user" htmlFor="admin-membership-user-search">
             <div className="relative">
-              <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-secondary text-[18px]">search</span>
+              <span aria-hidden="true" className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-secondary text-[18px]">search</span>
               <input
                 id="admin-membership-user-search"
                 type="text"

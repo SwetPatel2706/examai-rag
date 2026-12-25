@@ -8,7 +8,7 @@ from app.db.session import Base
 class FlashcardDeck(Base):
     __tablename__ = "flashcard_decks"
 
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     student_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     subject_id = Column(UUID(as_uuid=True), ForeignKey("subjects.id", ondelete="CASCADE"), nullable=False, index=True)
     source_material_ids = Column(JSON, nullable=True)  # List of material IDs used to generate this deck
@@ -22,7 +22,7 @@ class FlashcardDeck(Base):
 class Flashcard(Base):
     __tablename__ = "flashcards"
 
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     deck_id = Column(UUID(as_uuid=True), ForeignKey("flashcard_decks.id", ondelete="CASCADE"), nullable=False, index=True)
     # Generated order. Without it, rating a card (an UPDATE) can move it within
     # the deck, because Postgres returns rows in no guaranteed order.

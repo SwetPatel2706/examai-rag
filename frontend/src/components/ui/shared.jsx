@@ -21,7 +21,7 @@ export function StatCard({ icon, iconBg, iconColor, value, label, className }) {
   return (
     <div className={cn('bg-white p-sp-md rounded-2xl ambient-shadow card-hover flex flex-col gap-sp-xs', className)}>
       <div className={cn('w-10 h-10 rounded-xl flex items-center justify-center mb-2', iconBg, iconColor)}>
-        <span className="material-symbols-outlined">{icon}</span>
+        <span aria-hidden="true" className="material-symbols-outlined">{icon}</span>
       </div>
       <span className="font-display-lg text-display-lg text-on-background">{value}</span>
       <span className="font-label-md text-label-md text-secondary">{label}</span>

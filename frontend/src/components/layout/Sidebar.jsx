@@ -80,7 +80,7 @@ export default function Sidebar({ items, bottomItems = [], open = false, onOpenC
               onClick={closeDrawer}
               aria-label="Close navigation menu"
             >
-              <span className="material-symbols-outlined text-[20px]">close</span>
+              <span aria-hidden="true" className="material-symbols-outlined text-[20px]">close</span>
             </button>
           </div>
         </div>
@@ -108,7 +108,7 @@ export default function Sidebar({ items, bottomItems = [], open = false, onOpenC
                 )
               }
             >
-              <span className="material-symbols-outlined">{item.icon}</span>
+              <span aria-hidden="true" className="material-symbols-outlined">{item.icon}</span>
               {item.label}
             </NavLink>
           ))}
@@ -135,7 +135,7 @@ export default function Sidebar({ items, bottomItems = [], open = false, onOpenC
               onClick={item.onClick ?? (() => item.to && navigate(item.to))}
               className="flex items-center gap-3 text-secondary px-4 py-2 mx-0 hover:bg-surface-container-low transition-all rounded-lg w-full text-left font-label-md text-label-md"
             >
-              <span className="material-symbols-outlined text-[20px]">{item.icon}</span>
+              <span aria-hidden="true" className="material-symbols-outlined text-[20px]">{item.icon}</span>
               {item.label}
             </button>
           ))}
@@ -145,7 +145,7 @@ export default function Sidebar({ items, bottomItems = [], open = false, onOpenC
             onClick={handleLogout}
             className="flex items-center gap-3 text-error px-4 py-2 hover:bg-error-container transition-all rounded-lg w-full text-left font-label-md text-label-md"
           >
-            <span className="material-symbols-outlined text-[20px]">logout</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[20px]">logout</span>
             Log Out
           </button>
         </div>

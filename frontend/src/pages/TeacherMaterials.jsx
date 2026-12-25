@@ -248,7 +248,7 @@ export default function TeacherMaterials() {
       {rejectionMsg && (
         <div role="alert" className="mb-sp-md p-sp-md bg-error-container text-error rounded-2xl flex items-center justify-between font-label-md">
           <div className="flex items-center gap-2">
-            <span className="material-symbols-outlined text-[20px]">error</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[20px]">error</span>
             <span>{rejectionMsg}</span>
           </div>
           <button type="button" onClick={() => setRejectionMsg(null)} aria-label="Dismiss error" className="hover:opacity-75">
@@ -280,7 +280,7 @@ export default function TeacherMaterials() {
               : 'cursor-pointer border-outline-variant bg-white hover:border-primary/50 hover:bg-primary-fixed/5'
           )}
         >
-          <span className="material-symbols-outlined text-[48px] mb-sp-md text-secondary">cloud_upload</span>
+          <span aria-hidden="true" className="material-symbols-outlined text-[48px] mb-sp-md text-secondary">cloud_upload</span>
           <p className="font-headline-md text-headline-md text-on-background mb-1">
             {subjects.length === 0 ? 'Uploads are unavailable yet' : 'Click to upload materials'}
           </p>
@@ -326,7 +326,7 @@ export default function TeacherMaterials() {
                         <td className="px-sp-md py-sp-md">
                           <div className="flex items-center gap-3">
                             <div className={cn('w-9 h-9 rounded-lg flex items-center justify-center shrink-0', typeConfig.bg)}>
-                              <span className={cn('material-symbols-outlined text-[18px]', typeConfig.color)}>{typeConfig.icon}</span>
+                              <span aria-hidden="true" className={cn('material-symbols-outlined text-[18px]', typeConfig.color)}>{typeConfig.icon}</span>
                             </div>
                             <span className="font-label-md text-label-md text-on-surface max-w-[200px] truncate">{mat.name}</span>
                           </div>
@@ -351,7 +351,7 @@ export default function TeacherMaterials() {
                                 aria-label={`Download ${mat.name}`}
                                 className="p-sp-xs rounded-lg hover:bg-surface-container text-outline hover:text-primary transition-colors"
                               >
-                                <span className="material-symbols-outlined text-[18px]">download</span>
+                                <span aria-hidden="true" className="material-symbols-outlined text-[18px]">download</span>
                               </button>
                             )}
                             {isOwn && (mat.status === 'failed' || mat.stalled) && (
@@ -361,7 +361,7 @@ export default function TeacherMaterials() {
                                 aria-label={`Retry ${mat.name}`}
                                 className="p-sp-xs rounded-lg hover:bg-surface-container text-outline hover:text-primary transition-colors"
                               >
-                                <span className="material-symbols-outlined text-[18px]">refresh</span>
+                                <span aria-hidden="true" className="material-symbols-outlined text-[18px]">refresh</span>
                               </button>
                             )}
                             {isOwn && (
@@ -371,7 +371,7 @@ export default function TeacherMaterials() {
                                 aria-label={`Delete ${mat.name}`}
                                 className="p-sp-xs rounded-lg hover:bg-error-container text-outline hover:text-error transition-colors"
                               >
-                                <span className="material-symbols-outlined text-[18px]">delete</span>
+                                <span aria-hidden="true" className="material-symbols-outlined text-[18px]">delete</span>
                               </button>
                             )}
                           </div>
@@ -443,7 +443,7 @@ export default function TeacherMaterials() {
               />
               {selectedFile ? (
                 <>
-                  <span className="material-symbols-outlined text-[32px] text-tertiary">description</span>
+                  <span aria-hidden="true" className="material-symbols-outlined text-[32px] text-tertiary">description</span>
                   <span className="font-label-md text-label-md text-tertiary font-semibold break-all max-w-xs">
                     {selectedFile.name}
                   </span>
@@ -453,7 +453,7 @@ export default function TeacherMaterials() {
                 </>
               ) : (
                 <>
-                  <span className="material-symbols-outlined text-[40px] text-secondary">cloud_upload</span>
+                  <span aria-hidden="true" className="material-symbols-outlined text-[40px] text-secondary">cloud_upload</span>
                   <span className="font-label-md text-label-md text-on-surface">
                     Click to choose a file
                   </span>
@@ -467,7 +467,7 @@ export default function TeacherMaterials() {
 
           {uploadError && (
             <div role="alert" className="flex items-center gap-2 rounded-xl bg-error-container p-3">
-              <span className="material-symbols-outlined text-[18px] text-error">error</span>
+              <span aria-hidden="true" className="material-symbols-outlined text-[18px] text-error">error</span>
               <p className="text-error font-label-sm text-label-sm">{uploadError.message}</p>
             </div>
           )}

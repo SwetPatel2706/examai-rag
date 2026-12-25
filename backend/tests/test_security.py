@@ -1,9 +1,11 @@
-"""Seed credentials, request size limits and rate limits."""
+"""Seed credentials, account constraints, request size limits and rate limits."""
 import asyncio
+import uuid
 
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import IntegrityError
 
 from app import seed
 from app.auth.supabase_client import supabase_auth
@@ -13,7 +15,7 @@ from app.main import app
 from app.models.user import User
 from app.utils import body_limit
 from app.utils.rate_limit import SlidingWindowLimiter
-from conftest import mock_auth
+from conftest import make_user, mock_auth
 
 
 @pytest.fixture
@@ -154,3 +156,34 @@ def test_repeated_failed_logins_lock_that_address_only(client, monkeypatch):
     assert [attempt(e).status_code for e in ("a@x.io", "A@x.io", "a@x.io")] == [401, 401, 429]
     assert "Retry-After" in attempt("a@x.io").headers
     assert attempt("b@x.io").status_code == 401
+
+
+# ── Account constraints ───────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("values", [{"email": "Mixed@examai.com"}, {"role": "superuser"}])
+def test_database_refuses_mixed_case_emails_and_unknown_roles(ctx, values):
+    _, db = ctx
+    db.add(User(**{"id": uuid.uuid4(), "email": "a@examai.com", "role": "student", "name": "A", **values}))
+    with pytest.raises(IntegrityError):
+        db.commit()
+    db.rollback()
+
+
+def test_losing_the_race_for_an_email_is_a_409_and_removes_the_auth_account(ctx, monkeypatch):
+    client, db = ctx
+    mock_auth(make_user(db, "admin", "admin@examai.com"))
+    new_id, removed = str(uuid.uuid4()), []
+
+    async def create(email, password):
+        make_user(db, "student", email)  # someone else gets there first
+        return {"id": new_id}
+
+    async def delete(user_id):
+        removed.append(user_id)
+
+    monkeypatch.setattr(supabase_auth, "admin_create_user", create)
+    monkeypatch.setattr(supabase_auth, "admin_delete_user", delete)
+    res = client.post("/api/admin/users", json={
+        "email": "New@examai.com", "password": "long-enough-1", "name": "New", "role": "student"})
+    assert res.status_code == 409, res.text
+    assert removed == [new_id]

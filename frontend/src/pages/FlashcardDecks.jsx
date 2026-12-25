@@ -41,11 +41,11 @@ function DeckCard({ deck, onStudy }) {
 
       <div className="flex items-center gap-4 text-secondary font-label-sm text-label-sm">
         <span className="flex items-center gap-1">
-          <span className="material-symbols-outlined text-[16px]">style</span>
+          <span aria-hidden="true" className="material-symbols-outlined text-[16px]">style</span>
           {cardCount} cards
         </span>
         <span className="flex items-center gap-1">
-          <span className="material-symbols-outlined text-[16px]">check_circle</span>
+          <span aria-hidden="true" className="material-symbols-outlined text-[16px]">check_circle</span>
           {mastered} mastered
         </span>
       </div>
@@ -161,7 +161,7 @@ export default function FlashcardDecks() {
           onClick={() => { setSelectedIds(new Set()); setGenSubjectId(null); setGenError(null); setGenerateOpen(true); }}
           className="h-12 px-6 bg-primary text-on-primary rounded-full font-label-md text-label-md flex items-center gap-2 hover:scale-95 transition-all shadow-md"
         >
-          <span className="material-symbols-outlined text-[18px]">add</span>
+          <span aria-hidden="true" className="material-symbols-outlined text-[18px]">add</span>
           Generate New Deck
         </button>
       </header>

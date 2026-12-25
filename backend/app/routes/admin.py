@@ -39,6 +39,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin", tags=["Admin"])
 
 MANAGEABLE_ROLES = ("teacher", "student")
+EMAIL_TAKEN = "A user with this email already exists"
 
 
 def _commit_unique(db: Session, conflict_detail: str) -> None:
@@ -106,8 +107,8 @@ async def create_user(
     db: Session = Depends(get_db),
 ):
     email = body.email.lower().strip()
-    if db.query(User).filter(User.email == email).first():
-        raise HTTPException(status.HTTP_409_CONFLICT, "A user with this email already exists")
+    if await run_in_threadpool(db.query(User).filter(User.email == email).first):
+        raise HTTPException(status.HTTP_409_CONFLICT, EMAIL_TAKEN)
     try:
         sb_user = await supabase_auth.admin_create_user(email, body.password)
     except ValueError as e:
@@ -123,7 +124,7 @@ async def create_user(
     if already_existed:
         # The auth account outlived its profile. Adopt it, but only if it is
         # truly unclaimed, and apply the password the admin just chose.
-        if db.query(User).filter(User.id == user_uuid).first():
+        if await run_in_threadpool(db.get, User, user_uuid):
             raise HTTPException(status.HTTP_409_CONFLICT, "This auth account already belongs to another user")
         try:
             await supabase_auth.admin_set_password(str(user_uuid), body.password)
@@ -131,11 +132,9 @@ async def create_user(
             logger.warning("Supabase admin_set_password failed: %s %s", type(e).__name__, e)
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Failed to update the existing auth account") from e
     user = User(id=user_uuid, email=email, name=body.name, role=body.role)
-    db.add(user)
     try:
-        db.commit()
+        created = await run_in_threadpool(_insert_user, db, user)
     except Exception:
-        db.rollback()
         if already_existed:
             raise  # never delete an account this request did not create
         try:
@@ -146,8 +145,14 @@ async def create_user(
                 user_uuid, type(cleanup_error).__name__, cleanup_error,
             )
         raise
+    return StandardResponse.ok(data=created)
+
+
+def _insert_user(db: Session, user: User) -> dict:
+    db.add(user)
+    _commit_unique(db, EMAIL_TAKEN)
     db.refresh(user)
-    return StandardResponse.ok(data=AdminUserResponse.model_validate(user).model_dump(mode="json"))
+    return AdminUserResponse.model_validate(user).model_dump(mode="json")
 
 
 @router.patch("/users/{user_id}", response_model=StandardResponse)

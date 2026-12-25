@@ -214,5 +214,5 @@ def test_login_upstream_network_error(monkeypatch):
     assert res.status_code == 503
     payload = res.json()
     assert payload["success"] is False
-    assert payload["error"]["code"] == "HTTP_ERROR"
+    assert payload["error"]["code"] == "SERVICE_UNAVAILABLE"
     assert "Authentication service unavailable" in payload["error"]["message"]

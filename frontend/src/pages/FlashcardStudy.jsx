@@ -73,7 +73,7 @@ function StudySession({ id }) {
           onClick={() => navigate('/student/flashcards')}
           className="flex items-center gap-2 text-secondary font-label-md text-label-md hover:text-primary transition-colors"
         >
-          <span className="material-symbols-outlined text-[18px]">arrow_back</span>
+          <span aria-hidden="true" className="material-symbols-outlined text-[18px]">arrow_back</span>
           {deck?.title}
         </button>
         <span className="font-label-md text-label-md text-secondary">
@@ -104,7 +104,7 @@ function StudySession({ id }) {
         /* Session complete */
         <div className="flex-1 flex flex-col items-center justify-center gap-sp-xl text-center p-sp-lg">
           <div className="w-24 h-24 rounded-full bg-tertiary-fixed/30 flex items-center justify-center">
-            <span className="material-symbols-outlined text-tertiary text-[48px]" style={{ fontVariationSettings: "'FILL' 1" }}>
+            <span aria-hidden="true" className="material-symbols-outlined text-tertiary text-[48px]" style={{ fontVariationSettings: "'FILL' 1" }}>
               check_circle
             </span>
           </div>
@@ -177,7 +177,7 @@ function StudySession({ id }) {
               onClick={() => grade('still_learning')}
               className="flex-1 h-14 rounded-2xl border-2 border-error text-error font-label-md text-label-md flex items-center justify-center gap-2 hover:bg-error-container transition-colors"
             >
-              <span className="material-symbols-outlined text-[20px]">replay</span>
+              <span aria-hidden="true" className="material-symbols-outlined text-[20px]">replay</span>
               Still Learning
             </button>
             <button
@@ -185,7 +185,7 @@ function StudySession({ id }) {
               onClick={() => grade('got_it')}
               className="flex-1 h-14 rounded-2xl border-2 border-tertiary bg-tertiary-fixed/20 text-tertiary font-label-md text-label-md flex items-center justify-center gap-2 hover:bg-tertiary-fixed/40 transition-colors"
             >
-              <span className="material-symbols-outlined text-[20px]" style={{ fontVariationSettings: "'FILL' 1" }}>check_circle</span>
+              <span aria-hidden="true" className="material-symbols-outlined text-[20px]" style={{ fontVariationSettings: "'FILL' 1" }}>check_circle</span>
               Got It
             </button>
           </div>

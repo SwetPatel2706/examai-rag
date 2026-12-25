@@ -199,7 +199,7 @@ function QuizSession({ id, session: quiz }) {
           </span>
           {timeLeft !== null && (
             <div className={`flex items-center gap-2 px-4 py-2 rounded-full font-label-md text-label-md font-bold ${isUrgent ? 'bg-error-container text-error' : 'bg-primary-fixed text-primary'}`}>
-              <span className="material-symbols-outlined text-[18px]">timer</span>
+              <span aria-hidden="true" className="material-symbols-outlined text-[18px]">timer</span>
               {formatTime(timeLeft)}
             </div>
           )}
@@ -272,7 +272,7 @@ function QuizSession({ id, session: quiz }) {
           onClick={() => setCurrent((c) => c - 1)}
           className="flex items-center gap-2 px-6 h-10 rounded-xl border border-outline-variant text-secondary font-label-md text-label-md disabled:opacity-40 hover:bg-surface-container-low transition-colors"
         >
-          <span className="material-symbols-outlined text-[18px]">arrow_back</span>
+          <span aria-hidden="true" className="material-symbols-outlined text-[18px]">arrow_back</span>
           Previous
         </button>
 
@@ -299,7 +299,7 @@ function QuizSession({ id, session: quiz }) {
             className="flex items-center gap-2 px-6 h-10 rounded-xl bg-primary text-on-primary font-label-md text-label-md hover:scale-95 transition-all"
           >
             {submitting ? 'Submitting…' : 'Submit'}
-            <span className="material-symbols-outlined text-[18px]">check</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[18px]">check</span>
           </button>
         ) : (
           <button
@@ -308,7 +308,7 @@ function QuizSession({ id, session: quiz }) {
             className="flex items-center gap-2 px-6 h-10 rounded-xl bg-primary text-on-primary font-label-md text-label-md hover:scale-95 transition-all"
           >
             Next
-            <span className="material-symbols-outlined text-[18px]">arrow_forward</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[18px]">arrow_forward</span>
           </button>
         )}
       </footer>

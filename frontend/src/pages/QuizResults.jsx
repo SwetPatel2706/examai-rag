@@ -129,7 +129,7 @@ export default function QuizResults() {
                         className={`flex items-center gap-2 px-3 py-2 rounded-lg text-[13px] font-label-md ${isAns ? 'bg-tertiary-fixed/30 text-tertiary font-bold' : isUser && !isAns ? 'bg-error-container text-error' : 'text-on-surface-variant'
                           }`}
                       >
-                        <span className="material-symbols-outlined text-[16px]">
+                        <span aria-hidden="true" className="material-symbols-outlined text-[16px]">
                           {isAns ? 'check_circle' : isUser ? 'cancel' : 'radio_button_unchecked'}
                         </span>
                         {opt}

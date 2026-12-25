@@ -17,7 +17,7 @@ export function MaterialTypeIcon({ type, variant = 'inline', className }) {
           className
         )}
       >
-        <span className={cn('material-symbols-outlined text-[20px]', config.color)}>
+        <span aria-hidden="true" className={cn('material-symbols-outlined text-[20px]', config.color)}>
           {config.icon}
         </span>
       </div>
@@ -25,7 +25,7 @@ export function MaterialTypeIcon({ type, variant = 'inline', className }) {
   }
 
   return (
-    <span className={cn('material-symbols-outlined text-[20px]', config.color, className)}>
+    <span aria-hidden="true" className={cn('material-symbols-outlined text-[20px]', config.color, className)}>
       {config.icon}
     </span>
   );

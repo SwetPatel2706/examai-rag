@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import AppLayout from '@/components/layout/AppLayout';
+import QuestionEditor from '@/components/quiz/QuestionEditor';
 import { EmptyState, ErrorState } from '@/components/ui/states';
 import { QuizCreateEditSkeleton } from '@/components/ui/skeletons';
 import { cn } from '@/lib/utils';
@@ -30,91 +31,6 @@ const BLANK_QUESTION = () => ({
   topicTag: '',
   difficulty: 'medium',
 });
-
-function QuestionEditor({ question, index, onChange, onDelete }) {
-  return (
-    <div className="bg-white rounded-2xl border border-outline-variant p-sp-md space-y-3">
-      <div className="flex items-center justify-between">
-        <span className="font-label-sm text-label-sm text-secondary uppercase tracking-wider">Question {index + 1}</span>
-        <button
-          type="button"
-          onClick={onDelete}
-          aria-label={`Delete question ${index + 1}`}
-          className="p-sp-xs rounded-lg hover:bg-error-container text-outline hover:text-error transition-colors"
-        >
-          <span className="material-symbols-outlined text-[18px]">delete</span>
-        </button>
-      </div>
-
-      {/* Question stem */}
-      <textarea
-        className="w-full resize-none border border-outline-variant rounded-xl px-3 py-2 font-body-md text-body-md outline-none focus:border-primary transition-colors min-h-[60px]"
-        placeholder="Enter question…"
-        aria-label={`Question ${index + 1} text`}
-        value={question.stem}
-        onChange={(e) => onChange({ ...question, stem: e.target.value })}
-        rows={2}
-      />
-
-      {/* Options */}
-      <div className="space-y-2">
-        {question.options.map((opt, oi) => (
-          <div key={oi} className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onChange({ ...question, correct: oi })}
-              aria-pressed={question.correct === oi}
-              aria-label={`Mark option ${String.fromCharCode(65 + oi)} of question ${index + 1} as correct`}
-              className={cn(
-                'w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 transition-all',
-                question.correct === oi ? 'border-primary bg-primary' : 'border-outline-variant hover:border-primary/60'
-              )}
-            >
-              {question.correct === oi && (
-                <span className="material-symbols-outlined text-on-primary text-[12px]">check</span>
-              )}
-            </button>
-            <input
-              type="text"
-              className="flex-1 border border-outline-variant rounded-lg px-3 py-1.5 font-label-md text-label-md outline-none focus:border-primary transition-colors"
-              placeholder={`Option ${String.fromCharCode(65 + oi)}`}
-              aria-label={`Question ${index + 1} option ${String.fromCharCode(65 + oi)}`}
-              value={opt}
-              onChange={(e) => {
-                const opts = [...question.options];
-                opts[oi] = e.target.value;
-                onChange({ ...question, options: opts });
-              }}
-            />
-          </div>
-        ))}
-      </div>
-
-      {/* Weak-topic reports group by this tag; untagged questions are left out. */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        <input
-          type="text"
-          maxLength={200}
-          className="border border-outline-variant rounded-lg px-3 py-1.5 font-label-md text-label-md outline-none focus:border-primary transition-colors"
-          placeholder="Topic, for weak-topic reports"
-          aria-label={`Question ${index + 1} topic`}
-          value={question.topicTag ?? ''}
-          onChange={(e) => onChange({ ...question, topicTag: e.target.value })}
-        />
-        <select
-          className="border border-outline-variant rounded-lg px-3 py-1.5 font-label-md text-label-md outline-none focus:border-primary transition-colors bg-white"
-          aria-label={`Question ${index + 1} difficulty`}
-          value={question.difficulty ?? 'medium'}
-          onChange={(e) => onChange({ ...question, difficulty: e.target.value })}
-        >
-          <option value="easy">Easy</option>
-          <option value="medium">Medium</option>
-          <option value="hard">Hard</option>
-        </select>
-      </div>
-    </div>
-  );
-}
 
 const STATUS_BADGE = {
   draft: { label: 'Draft', cls: 'bg-surface-container-high text-on-surface-variant' },
@@ -303,7 +219,7 @@ export default function QuizCreateEdit() {
   }
 
   async function handleDelete(quizId) {
-    const ok = window.confirm('Delete this quiz? A quiz that students have already taken cannot be deleted.');
+    const ok = window.confirm('Delete this quiz? A quiz that students have already started cannot be deleted.');
     if (!ok) return;
     try {
       await deleteQuiz(quizId);
@@ -354,7 +270,7 @@ export default function QuizCreateEdit() {
             onClick={openCreate}
             className="h-10 px-6 bg-primary text-on-primary rounded-full font-label-md text-label-md flex items-center gap-2 hover:scale-95 transition-all duration-150 shadow-md shrink-0"
           >
-            <span className="material-symbols-outlined text-[18px]">add</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[18px]">add</span>
             Create Quiz
           </button>
         )}
@@ -364,7 +280,7 @@ export default function QuizCreateEdit() {
         <div role="alert" className="mb-sp-md p-sp-md bg-error-container text-error rounded-2xl flex items-center justify-between font-label-md">
           <span>{actionError.message}</span>
           <button onClick={() => setActionError(null)} className="hover:opacity-75" aria-label="Dismiss error">
-            <span className="material-symbols-outlined text-[18px]">close</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[18px]">close</span>
           </button>
         </div>
       )}
@@ -392,16 +308,16 @@ export default function QuizCreateEdit() {
                   <h3 className="font-headline-md text-[18px] text-on-background">{quiz.topic}</h3>
                   <div className="flex items-center gap-4 text-secondary font-label-sm text-label-sm">
                     <span className="flex items-center gap-1">
-                      <span className="material-symbols-outlined text-[16px]">help_outline</span>
+                      <span aria-hidden="true" className="material-symbols-outlined text-[16px]">help_outline</span>
                       {quiz.questionCount} questions
                     </span>
                     <span className="flex items-center gap-1">
-                      <span className="material-symbols-outlined text-[16px]">source</span>
+                      <span aria-hidden="true" className="material-symbols-outlined text-[16px]">source</span>
                       {quiz.source === 'ai_generated' ? 'AI' : 'Manual'}
                     </span>
                     {quiz.timeLimitSeconds && (
                       <span className="flex items-center gap-1">
-                        <span className="material-symbols-outlined text-[16px]">timer</span>
+                        <span aria-hidden="true" className="material-symbols-outlined text-[16px]">timer</span>
                         {Math.round(quiz.timeLimitSeconds / 60) || '<1'} min
                       </span>
                     )}
@@ -435,7 +351,7 @@ export default function QuizCreateEdit() {
                       className="p-2 rounded-lg text-outline hover:text-error hover:bg-error-container transition-colors"
                       aria-label={`Delete ${quiz.topic}`}
                     >
-                      <span className="material-symbols-outlined text-[18px]">delete</span>
+                      <span aria-hidden="true" className="material-symbols-outlined text-[18px]">delete</span>
                     </button>
                   </div>
                   )}
@@ -507,7 +423,7 @@ export default function QuizCreateEdit() {
                     : 'text-secondary hover:bg-surface-container-low'
                 )}
               >
-                <span className="material-symbols-outlined text-[18px]">{tab.icon}</span>
+                <span aria-hidden="true" className="material-symbols-outlined text-[18px]">{tab.icon}</span>
                 {tab.label}
               </button>
             ))}
@@ -519,7 +435,7 @@ export default function QuizCreateEdit() {
               {mode === 'ai' ? (
                 <div className="bg-white rounded-2xl p-sp-md border border-outline-variant space-y-sp-md">
                   <div className="flex items-center gap-2 mb-2">
-                    <span className="material-symbols-outlined text-primary" style={{ fontVariationSettings: "'FILL' 1" }}>auto_awesome</span>
+                    <span aria-hidden="true" className="material-symbols-outlined text-primary" style={{ fontVariationSettings: "'FILL' 1" }}>auto_awesome</span>
                     <h3 className="font-headline-md text-headline-md text-on-background">AI-Assisted Generation</h3>
                   </div>
                   <p className="font-body-md text-body-md text-secondary">
@@ -537,7 +453,7 @@ export default function QuizCreateEdit() {
                       </>
                     ) : (
                       <>
-                        <span className="material-symbols-outlined text-[18px]">auto_awesome</span>
+                        <span aria-hidden="true" className="material-symbols-outlined text-[18px]">auto_awesome</span>
                         Generate Draft ({selectedMats.size} material{selectedMats.size !== 1 ? 's' : ''})
                       </>
                     )}
@@ -558,7 +474,7 @@ export default function QuizCreateEdit() {
                     onClick={addQuestion}
                     className="w-full h-12 rounded-2xl border-2 border-dashed border-outline-variant text-secondary font-label-md text-label-md hover:border-primary hover:text-primary transition-all flex items-center justify-center gap-2"
                   >
-                    <span className="material-symbols-outlined">add</span>
+                    <span aria-hidden="true" className="material-symbols-outlined">add</span>
                     Add Question
                   </button>
                 </>

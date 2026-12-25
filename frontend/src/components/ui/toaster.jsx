@@ -28,7 +28,7 @@ export function Toaster() {
             role="status"
             className="pointer-events-auto flex items-center gap-2 bg-white pl-3 pr-2 py-2.5 rounded-2xl ambient-shadow border border-outline-variant/50 max-w-[calc(100vw-3rem)]"
           >
-            <span className={cn('material-symbols-outlined text-[20px]', variant.iconColor)}>
+            <span aria-hidden="true" className={cn('material-symbols-outlined text-[20px]', variant.iconColor)}>
               {variant.icon}
             </span>
             <p className="font-label-md text-label-md text-on-surface">{t.message}</p>
@@ -38,7 +38,7 @@ export function Toaster() {
               aria-label="Dismiss notification"
               className="p-1 rounded-lg hover:bg-surface-container-low text-secondary transition-colors"
             >
-              <span className="material-symbols-outlined text-[18px]">close</span>
+              <span aria-hidden="true" className="material-symbols-outlined text-[18px]">close</span>
             </button>
           </div>
         );

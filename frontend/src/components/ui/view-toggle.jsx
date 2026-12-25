@@ -18,7 +18,7 @@ export function ViewToggle({ view, onChange }) {
         )}
         aria-label="Grid view"
       >
-        <span className="material-symbols-outlined text-[20px]">grid_view</span>
+        <span aria-hidden="true" className="material-symbols-outlined text-[20px]">grid_view</span>
       </button>
       <button
         type="button"
@@ -31,7 +31,7 @@ export function ViewToggle({ view, onChange }) {
         )}
         aria-label="List view"
       >
-        <span className="material-symbols-outlined text-[20px]">list</span>
+        <span aria-hidden="true" className="material-symbols-outlined text-[20px]">list</span>
       </button>
     </div>
   );

@@ -142,7 +142,7 @@ export default function Analytics() {
                 {stats.map((stat) => (
                   <div key={stat.label} className="bg-white p-sp-md rounded-2xl ambient-shadow card-hover">
                     <div className={cn('w-10 h-10 rounded-xl flex items-center justify-center mb-sp-sm', stat.iconBg, stat.iconColor)}>
-                      <span className="material-symbols-outlined">{stat.icon}</span>
+                      <span aria-hidden="true" className="material-symbols-outlined">{stat.icon}</span>
                     </div>
                     <p className="font-label-md text-label-md text-secondary">{stat.label}</p>
                     <p className="font-display-lg text-[32px] font-bold text-on-background mt-sp-xs leading-none">{stat.value}</p>
@@ -217,7 +217,7 @@ export default function Analytics() {
                       {data.weakTopics.map((wt) => (
                         <div key={wt.topic} className="flex items-center gap-3">
                           <div className="w-9 h-9 rounded-lg bg-error-container flex items-center justify-center shrink-0">
-                            <span className="material-symbols-outlined text-error text-[18px]">trending_down</span>
+                            <span aria-hidden="true" className="material-symbols-outlined text-error text-[18px]">trending_down</span>
                           </div>
                           <div className="flex-1 min-w-0">
                             <p className="font-label-md text-label-md text-on-surface truncate">{wt.topic}</p>

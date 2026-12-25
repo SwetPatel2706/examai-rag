@@ -218,7 +218,7 @@ export default function Chat() {
               aria-expanded={scopeOpen}
               className="p-sp-xs rounded-lg hover:bg-surface-container-low text-secondary transition-colors"
             >
-              <span className="material-symbols-outlined">{scopeOpen ? 'menu_open' : 'checklist'}</span>
+              <span aria-hidden="true" className="material-symbols-outlined">{scopeOpen ? 'menu_open' : 'checklist'}</span>
             </button>
 
             <div className="flex items-center gap-2 flex-1 min-w-0">
@@ -317,7 +317,7 @@ export default function Chat() {
                 aria-label="Send question"
                 className="w-10 h-10 flex items-center justify-center rounded-xl bg-primary text-on-primary disabled:opacity-40 hover:scale-95 transition-all duration-150"
               >
-                <span className="material-symbols-outlined text-[20px]" style={{ fontVariationSettings: "'FILL' 1" }}>send</span>
+                <span aria-hidden="true" className="material-symbols-outlined text-[20px]" style={{ fontVariationSettings: "'FILL' 1" }}>send</span>
               </button>
             </div>
             <p className="text-[11px] text-secondary text-center mt-2">

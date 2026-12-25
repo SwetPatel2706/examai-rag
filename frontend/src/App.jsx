@@ -9,6 +9,7 @@ import useAuthStore from './store/authStore';
 import { fetchMe, refreshSession } from './api/auth';
 import { LoadingState } from './components/ui/states';
 import AppLayout from './components/layout/AppLayout';
+import ErrorBoundary from './components/layout/ErrorBoundary';
 import RouteFallback from './components/layout/RouteFallback';
 import { Toaster } from './components/ui/toaster';
 import { markNavigationReady } from './lib/navigationPerformance';
@@ -134,13 +135,16 @@ function RouteReady({ children }) {
 }
 
 function StandardRoute({ role, Page }) {
+  const { pathname } = useLocation();
   return (
     <RequireAuth>
       <RequireRole role={role}>
         <AppLayout role={role}>
-          <Suspense fallback={<RouteFallback fullScreen={false} />}>
-            <RouteReady><Page /></RouteReady>
-          </Suspense>
+          <ErrorBoundary key={pathname}>
+            <Suspense fallback={<RouteFallback fullScreen={false} />}>
+              <RouteReady><Page /></RouteReady>
+            </Suspense>
+          </ErrorBoundary>
         </AppLayout>
       </RequireRole>
     </RequireAuth>
@@ -148,12 +152,15 @@ function StandardRoute({ role, Page }) {
 }
 
 function FocusRoute({ role, Page }) {
+  const { pathname } = useLocation();
   return (
     <RequireAuth>
       <RequireRole role={role}>
-        <Suspense fallback={<RouteFallback />}>
-          <RouteReady><Page /></RouteReady>
-        </Suspense>
+        <ErrorBoundary key={pathname}>
+          <Suspense fallback={<RouteFallback />}>
+            <RouteReady><Page /></RouteReady>
+          </Suspense>
+        </ErrorBoundary>
       </RequireRole>
     </RequireAuth>
   );

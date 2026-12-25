@@ -21,7 +21,7 @@ from app.routes import (
     quizzes,
     subjects,
 )
-from app.schemas.common import StandardResponse
+from app.schemas.common import StandardResponse, error_code
 from app.utils.body_limit import BodySizeLimitMiddleware
 from app.utils.logging import configure_logging, request_id_var
 
@@ -110,7 +110,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 async def http_exception_handler(request: Request, exc: StarletteHTTPException):
     request_id = getattr(request.state, "request_id", str(uuid.uuid4()))
     error_response = StandardResponse.error_response(
-        code="HTTP_ERROR",
+        code=error_code(exc.status_code),
         message=str(exc.detail),
         request_id=request_id
     )

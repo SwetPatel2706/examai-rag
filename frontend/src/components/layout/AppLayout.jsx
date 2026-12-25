@@ -52,7 +52,7 @@ export default function AppLayout({ role, children }) {
           onClick={() => setSidebarOpen(true)}
           aria-label="Open navigation menu"
         >
-          <span className="material-symbols-outlined text-[24px]">menu</span>
+          <span aria-hidden="true" className="material-symbols-outlined text-[24px]">menu</span>
         </button>
         {/* Extra top padding below lg keeps page titles clear of the menu button. */}
         <main className="flex-1 min-w-0 lg:ml-64 p-margin-mobile pt-20 lg:p-margin-desktop min-h-screen">

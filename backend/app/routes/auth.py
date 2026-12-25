@@ -2,6 +2,7 @@ import logging
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
@@ -95,7 +96,7 @@ async def login(request: Request, request_body: LoginRequest, response: Response
             detail="Invalid user id in auth data"
         )
 
-    db_user = db.query(User).filter(User.id == user_uuid).first()
+    db_user = await run_in_threadpool(db.get, User, user_uuid)
     if not db_user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

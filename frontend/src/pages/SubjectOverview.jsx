@@ -135,7 +135,7 @@ export default function SubjectOverview() {
       {/* Breadcrumb */}
       <nav className="flex items-center gap-2 mb-sp-lg text-on-surface-variant font-label-md text-label-md">
         <button onClick={() => navigate('/student')} className="hover:text-primary transition-colors">Home</button>
-        <span className="material-symbols-outlined text-[16px]">chevron_right</span>
+        <span aria-hidden="true" className="material-symbols-outlined text-[16px]">chevron_right</span>
         <span className="text-on-surface">{subject.name}</span>
       </nav>
 
@@ -153,7 +153,7 @@ export default function SubjectOverview() {
             onClick={() => navigateWithIntent(navigate, '/student/chat')}
             className="h-12 px-8 bg-primary text-on-primary font-label-md text-label-md rounded-full flex items-center gap-2 hover:scale-95 transition-all duration-150 shadow-md shrink-0"
           >
-            <span className="material-symbols-outlined text-[18px]" style={{ fontVariationSettings: "'FILL' 1" }}>chat_bubble</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[18px]" style={{ fontVariationSettings: "'FILL' 1" }}>chat_bubble</span>
             Ask About This Subject
           </button>
         </div>
@@ -203,7 +203,7 @@ export default function SubjectOverview() {
                       {mats.map((mat) => (
                         <div key={mat.id} className="flex items-center gap-3 bg-white p-3 rounded-xl border border-outline-variant ambient-shadow-sm">
                           <div className="w-9 h-9 rounded-lg bg-primary-fixed flex items-center justify-center shrink-0">
-                            <span className="material-symbols-outlined text-primary text-[18px]">description</span>
+                            <span aria-hidden="true" className="material-symbols-outlined text-primary text-[18px]">description</span>
                           </div>
                           <div className="flex-1 min-w-0">
                             <p className="font-label-md text-label-md text-on-surface truncate">{mat.name}</p>
@@ -229,7 +229,7 @@ export default function SubjectOverview() {
                 onClick={() => navigateWithIntent(navigate, '/student/quizzes')}
                 className="text-primary font-label-md text-label-md hover:underline flex items-center gap-1"
               >
-                All <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
+                All <span aria-hidden="true" className="material-symbols-outlined text-[16px]">arrow_forward</span>
               </button>
             }
           />

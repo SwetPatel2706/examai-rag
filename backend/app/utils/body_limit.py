@@ -6,7 +6,7 @@ this an unauthenticated client could make the server spool uploads of any size.
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
-from app.schemas.common import StandardResponse
+from app.schemas.common import StandardResponse, error_code
 from app.services.material_ingestion_service import MAX_BYTES, MAX_BYTES_MESSAGE
 
 DEFAULT_LIMIT = 1024 * 1024
@@ -30,7 +30,7 @@ class BodySizeLimitMiddleware:
         declared = dict(scope["headers"]).get(b"content-length", b"")
         if declared.isdigit() and int(declared) > limit:
             body = StandardResponse.error_response(
-                code="HTTP_ERROR",
+                code=error_code(413),
                 message=message,
                 request_id=scope.get("state", {}).get("request_id", ""),
             )

@@ -80,7 +80,7 @@ export default function StudentProgress() {
       {/* Filters */}
       <div className="flex items-center gap-sp-md mb-sp-lg flex-wrap">
         <div className="relative">
-          <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-secondary text-[18px]">search</span>
+          <span aria-hidden="true" className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-secondary text-[18px]">search</span>
           <input
             type="text"
             className="pl-10 pr-4 h-10 border border-outline-variant rounded-xl font-label-md text-label-md outline-none focus:border-primary bg-white transition-colors"
@@ -104,7 +104,7 @@ export default function StudentProgress() {
 
         {/* At-risk summary chip */}
         <div className="ml-auto flex items-center gap-2 bg-error-container px-3 py-2 rounded-xl">
-          <span className="material-symbols-outlined text-error text-[18px]">warning</span>
+          <span aria-hidden="true" className="material-symbols-outlined text-error text-[18px]">warning</span>
           <span className="font-label-md text-label-md text-error font-bold">
             {atRiskCount} at-risk
           </span>
@@ -175,7 +175,7 @@ export default function StudentProgress() {
                       <td className="px-sp-md py-sp-md">
                         {s.atRisk ? (
                           <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-error-container text-error text-[11px] font-bold w-fit">
-                            <span className="material-symbols-outlined text-[14px]">warning</span>
+                            <span aria-hidden="true" className="material-symbols-outlined text-[14px]">warning</span>
                             At Risk
                           </span>
                         ) : !s.assessed ? (
@@ -185,7 +185,7 @@ export default function StudentProgress() {
                         )}
                       </td>
                       <td className="px-sp-md py-sp-md text-right">
-                        <span className="material-symbols-outlined text-outline group-hover:text-primary transition-colors text-[18px]">
+                        <span aria-hidden="true" className="material-symbols-outlined text-outline group-hover:text-primary transition-colors text-[18px]">
                           {isSelected ? 'expand_less' : 'chevron_right'}
                         </span>
                       </td>
@@ -212,7 +212,7 @@ export default function StudentProgress() {
                       aria-label="Close student details"
                       className="p-sp-xs rounded-lg hover:bg-surface-container-low text-secondary transition-colors"
                     >
-                      <span className="material-symbols-outlined text-[18px]">close</span>
+                      <span aria-hidden="true" className="material-symbols-outlined text-[18px]">close</span>
                     </button>
                   </div>
 
@@ -260,7 +260,7 @@ export default function StudentProgress() {
                     return (
                       <div className="mt-sp-md p-3 bg-error-container rounded-xl">
                         <div className="flex items-center gap-2 mb-1">
-                          <span className="material-symbols-outlined text-error text-[18px]">warning</span>
+                          <span aria-hidden="true" className="material-symbols-outlined text-error text-[18px]">warning</span>
                           <span className="font-label-md text-label-md text-error font-bold">At Risk</span>
                         </div>
                         <p className="font-label-sm text-label-sm text-on-error-container">

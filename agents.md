@@ -62,7 +62,7 @@ Backend one-time setup (all from `backend/`):
 Backend tests (fully offline — no external services required):
 ```bash
 cd backend
-./venv/bin/pytest                     # full suite: 103 tests pass (~0.8 s)
+./venv/bin/pytest                     # full suite: 155 tests pass (~3 s)
 ./venv/bin/pytest tests/test_smoke.py -q   # single file
 ```
 There is no project-level Python linter/typecheck config; `pytest` is the
@@ -73,7 +73,7 @@ Frontend (all in `frontend/`):
 - Requires Node 20.19+ or 22.12+ (repo currently runs on v25).
 - `npm install` → `npm run dev` (HMR on :5173) · `npm run lint` (oxlint) ·
   `npm run build` (dist/) · `npm run preview` · `npm run test` (Vitest +
-  Testing Library, 84 tests).
+  Testing Library, 124 tests).
 - The Vite dev server has **no proxy** — it calls the API directly at
   `VITE_API_BASE_URL` (default `http://localhost:8000`, set in
   `frontend/.env.local`). Keep the backend running and ports in sync.
@@ -116,7 +116,8 @@ not persisted as permanent scope) · `quizzes` (teacher-authored, subject-scoped
 
 ## Known open items (carry into Phase 0–1 work)
 - Confirm current valid Gemini model name before building — `gemini-1.5-flash`
-  previously 404'd in practice projects; verify what's live before assuming.
+  and `gemini-2.5-flash` have both been retired; verify what's live before
+  assuming. The code default is `gemini-3.5-flash-lite`.
 - Qdrant collection strategy: **single collection, metadata-filtered**
   (`material_id`, `teacher_id`, `subject_id` on every vector payload) — not
   per-run wipe/recreate. This is now load-bearing for the material-selection

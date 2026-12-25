@@ -1,9 +1,5 @@
-"""Shared test helpers for the ExamAI backend suite.
-
-The in-memory SQLite DB setup and the ``get_db``/``get_current_user``
-dependency overrides are intentionally *not* here: each test module manages
-its own ``ctx`` fixture so overrides never leak across modules.
-"""
+"""Shared test helpers: dummy settings, an in-memory database with a client
+(``ctx``), and factories for the common rows."""
 import os
 import uuid
 

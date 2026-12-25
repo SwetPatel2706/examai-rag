@@ -1,6 +1,10 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { afterEach } from 'vitest';
+
+// The first render of a lazy route compiles it, which can take over the default
+// second on a busy machine.
+configure({ asyncUtilTimeout: 5000 });
 
 // Node 25 exposes an experimental, non-functional localStorage stub in test
 // environments. Replace it with a working in-memory implementation so app code

@@ -534,7 +534,7 @@ class FakeRetriever:
     def __init__(self, chunks):
         self.chunks = chunks
 
-    def retrieve_for(self, question, db, user, subject_id, material_ids):
+    def retrieve_for_generation(self, topic, db, user, subject_id, material_ids):
         return self.chunks
 
 

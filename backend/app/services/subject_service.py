@@ -13,6 +13,7 @@ def get_user_subjects(db: Session, user: User) -> List[Subject]:
             db.query(Subject)
             .join(SubjectTeacher, Subject.id == SubjectTeacher.subject_id)
             .filter(SubjectTeacher.teacher_id == user.id)
+            .order_by(Subject.name)
             .all()
         )
     elif user.role == "student":
@@ -20,6 +21,7 @@ def get_user_subjects(db: Session, user: User) -> List[Subject]:
             db.query(Subject)
             .join(StudentSubject, Subject.id == StudentSubject.subject_id)
             .filter(StudentSubject.student_id == user.id)
+            .order_by(Subject.name)
             .all()
         )
     return []
@@ -80,5 +82,6 @@ def get_subject_teachers(db: Session, subject_id: UUID) -> List[User]:
         db.query(User)
         .join(SubjectTeacher, User.id == SubjectTeacher.teacher_id)
         .filter(SubjectTeacher.subject_id == subject_id)
+        .order_by(User.name, User.id)
         .all()
     )

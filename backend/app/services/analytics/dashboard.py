@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.models.material import Material
 from app.models.quiz import Quiz, QuizAttempt
-from app.models.subject import Subject
+from app.models.subject import StudentSubject, Subject
 from app.models.user import User
 from app.schemas.analytics import (
     GradeBandOut,
@@ -24,7 +24,7 @@ from app.schemas.analytics import (
 from app.services.analytics.quiz_analytics import GRADE_BANDS, build_grade_bands
 from app.services.analytics.student_progress import at_risk_map
 from app.services.material_service import serialize_material
-from app.services.subject_service import get_user_subjects
+from app.services.subject_service import check_subject_access, get_user_subjects
 
 _RECENT_ACTIVITY_LIMIT = 10
 
@@ -42,6 +42,20 @@ def _empty_bands() -> list[GradeBandOut]:
     return build_grade_bands({})
 
 
+def _class_attempts(query, subject_ids: list[UUID]):
+    """Restrict an attempt query to students still enrolled in the quiz's
+    subject, matching the analytics and student-progress views."""
+    return (
+        query.join(Quiz, Quiz.id == QuizAttempt.quiz_id)
+        .join(
+            StudentSubject,
+            (StudentSubject.student_id == QuizAttempt.student_id)
+            & (StudentSubject.subject_id == Quiz.subject_id),
+        )
+        .filter(Quiz.subject_id.in_(subject_ids))
+    )
+
+
 def get_teacher_dashboard_stats(
     db: Session, user: User, subject_id: UUID | None = None
 ) -> TeacherDashboardStatsOut:
@@ -55,17 +69,15 @@ def get_teacher_dashboard_stats(
             grade_distribution=_empty_bands(),
             recent_activity=[],
         )
-    # Scope to the requested subject (must belong to this teacher).
-    if subject_id is not None and subject_id in all_subject_ids:
-        subject_ids = [subject_id]
+    if subject_id is not None:
+        # 403 for a foreign subject: silently showing all subjects instead
+        # would present the wrong numbers under that subject's name.
+        subject_ids = [check_subject_access(db, subject_id, user).id]
     else:
         subject_ids = all_subject_ids
 
     active_students = (
-        db.query(func.count(func.distinct(QuizAttempt.student_id)))
-        .join(Quiz, Quiz.id == QuizAttempt.quiz_id)
-        .filter(Quiz.subject_id.in_(subject_ids))
-        .scalar()
+        _class_attempts(db.query(func.count(func.distinct(QuizAttempt.student_id))), subject_ids).scalar()
         or 0
     )
     subject_materials = (
@@ -77,30 +89,21 @@ def get_teacher_dashboard_stats(
     quizzes_created = (
         db.query(func.count(Quiz.id)).filter(Quiz.subject_id.in_(subject_ids)).scalar() or 0
     )
-    avg_section_score = (
-        db.query(func.avg(QuizAttempt.score))
-        .join(Quiz, Quiz.id == QuizAttempt.quiz_id)
-        .filter(Quiz.subject_id.in_(subject_ids))
-        .scalar()
-    )
+    avg_section_score = _class_attempts(db.query(func.avg(QuizAttempt.score)), subject_ids).scalar()
 
     band_rows = (
-        db.query(_BAND_CASE.label("band"), func.count(QuizAttempt.id))
-        .join(Quiz, Quiz.id == QuizAttempt.quiz_id)
-        .filter(Quiz.subject_id.in_(subject_ids))
+        _class_attempts(db.query(_BAND_CASE.label("band"), func.count(QuizAttempt.id)), subject_ids)
         .group_by(_BAND_CASE)
         .all()
     )
     grade_distribution = build_grade_bands(dict(band_rows))
 
     recent = (
-        db.query(QuizAttempt)
+        _class_attempts(db.query(QuizAttempt), subject_ids)
         .options(
             joinedload(QuizAttempt.student),
             joinedload(QuizAttempt.quiz).joinedload(Quiz.subject),
         )
-        .join(Quiz, Quiz.id == QuizAttempt.quiz_id)
-        .filter(Quiz.subject_id.in_(subject_ids))
         .order_by(QuizAttempt.submitted_at.desc())
         .limit(_RECENT_ACTIVITY_LIMIT)
         .all()

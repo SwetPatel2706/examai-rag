@@ -13,7 +13,7 @@ import { listQuizzes } from '@/api/quizzes';
 
 function accuracyColor(pct) {
   if (pct === null || pct === undefined) return 'bg-surface-container-high text-on-surface-variant';
-  if (pct >= 80) return 'bg-tertiary text-on-tertiary-fixed';
+  if (pct >= 80) return 'bg-tertiary text-on-tertiary';
   if (pct >= 60) return 'bg-primary text-on-primary';
   if (pct >= 40) return 'bg-secondary text-on-secondary';
   return 'bg-error text-on-error';
@@ -40,9 +40,8 @@ export default function Analytics() {
     runWhenIdle(() => preloadTeacherSiblingsIdle());
   }, []);
   const publishedQuizzes = (quizzesApi.data || []).filter((q) => q.status === 'published');
-  const firstPublishedQuizId = (requestedSubjectId
-    ? publishedQuizzes.find((q) => q.subjectId === requestedSubjectId)
-    : publishedQuizzes[0])?.id ?? null;
+  const requestedQuiz = publishedQuizzes.find((q) => q.subjectId === requestedSubjectId);
+  const firstPublishedQuizId = (requestedQuiz ?? publishedQuizzes[0])?.id ?? null;
 
   // Default to the subject's quiz when the dashboard routed us here; fall
   // back to the first published quiz otherwise. The selector below still
@@ -104,6 +103,12 @@ export default function Analytics() {
         )}
       </header>
 
+      {requestedSubjectId && !requestedQuiz && publishedQuizzes.length > 0 && (
+        <p role="status" className="mb-sp-md p-sp-md bg-surface-container-low rounded-2xl font-body-md text-body-md text-on-surface-variant">
+          {subjectNameById.get(requestedSubjectId) ?? 'That subject'} has no published quizzes yet, so this is another subject&apos;s quiz.
+        </p>
+      )}
+
       {publishedQuizzes.length === 0 ? (
         <EmptyState
           icon="bar_chart"
@@ -157,7 +162,7 @@ export default function Analytics() {
                           className={cn('rounded-xl p-3 flex flex-col gap-1 transition-transform hover:scale-105', accuracyColor(q.accuracy))}
                         >
                           <span title={q.questionText} className="text-[11px] font-bold opacity-80 uppercase tracking-wider truncate">{q.questionText}</span>
-                          <span className="text-[24px] font-bold leading-none">{q.accuracy == null ? '—' : `${q.accuracy}%`}</span>
+                          <span className="text-[20px] font-bold leading-none">{q.accuracy == null ? '—' : `${q.accuracy}%`}</span>
                           <span className="text-[10px] opacity-70">correct</span>
                         </div>
                       ))}
@@ -206,6 +211,9 @@ export default function Analytics() {
                   <div className="bg-white rounded-2xl ambient-shadow p-sp-md">
                     <SectionHeader title="Weak Topics" />
                     <div className="space-y-3">
+                      {data.weakTopics.length === 0 && (
+                        <p className="font-body-md text-body-md text-on-surface-variant">No weak topics in this quiz.</p>
+                      )}
                       {data.weakTopics.map((wt) => (
                         <div key={wt.topic} className="flex items-center gap-3">
                           <div className="w-9 h-9 rounded-lg bg-error-container flex items-center justify-center shrink-0">

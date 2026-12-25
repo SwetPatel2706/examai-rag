@@ -105,7 +105,7 @@ export default function SubjectOverview() {
   const attempts = attemptsApi.data;
   const cards = cardsApi.data;
   const subjectCard = (cards || []).find((c) => c.subjectId === id);
-  const progress = subjectCard?.progress ?? 0;
+  const progress = subjectCard?.progress ?? null;
 
   const materialsByTeacher = groupByTeacher(materials.items);
 
@@ -162,9 +162,9 @@ export default function SubjectOverview() {
         <div className="mt-sp-lg max-w-sm">
           <div className="flex justify-between mb-1 text-[12px] font-label-md">
             <span className="text-secondary">Overall Progress</span>
-            <span className="text-on-background font-bold">{progress}%</span>
+            <span className="text-on-background font-bold">{progress === null ? '—' : `${progress}%`}</span>
           </div>
-          <ProgressBar value={progress} />
+          <ProgressBar value={progress ?? 0} />
         </div>
       </header>
 

@@ -6,12 +6,23 @@ its own ``ctx`` fixture so overrides never leak across modules.
 """
 import uuid
 
+from sqlalchemy import event
+from sqlalchemy.engine import Engine
+
 from app.models.material import Material
 from app.models.quiz import Quiz, QuizAttempt, QuizQuestion
 from app.models.subject import Subject
 from app.models.user import User
 from app.main import app
 from app.auth.dependencies import get_current_user
+
+
+@event.listens_for(Engine, "connect")
+def _enforce_sqlite_foreign_keys(dbapi_connection, _record):
+    """SQLite ignores foreign keys (and ON DELETE CASCADE) unless asked, which
+    hid constraint failures that Postgres raises in production."""
+    if type(dbapi_connection).__module__.startswith("sqlite3"):
+        dbapi_connection.execute("PRAGMA foreign_keys=ON")
 
 
 def mock_auth(user: User):

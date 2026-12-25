@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from '@/App';
 import { clear } from '@/lib/apiCache';
@@ -88,6 +88,10 @@ describe('AppRoutes', () => {
     );
 
     expect(await screen.findByText('Dashboard Overview')).toBeInTheDocument();
+    // The whole name: teachers are stored with a title ("Dr. Alice Smith").
+    expect(screen.getByText('Welcome back, Dr Lee')).toBeInTheDocument();
+    // The closed drawer must not be reachable by keyboard.
+    expect(document.querySelector('aside')).toHaveAttribute('inert');
   });
 
   it('redirects an unauthenticated visitor to login', async () => {
@@ -173,5 +177,57 @@ describe('AppRoutes', () => {
     );
 
     expect(await screen.findByText('Welcome back')).toBeInTheDocument();
+  });
+
+  it('shows a not-found page with a way home for an unknown address', async () => {
+    useAuthStore.setState({ user: TEACHER, role: 'teacher', accessToken: 't' });
+    stubApi({ profile: TEACHER });
+    render(
+      <MemoryRouter initialEntries={['/teacher/nope']}>
+        <AppRoutes />
+      </MemoryRouter>
+    );
+    expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back to home' })).toHaveAttribute('href', '/teacher');
+  });
+
+  it('does not restore the session again when the token is refreshed', async () => {
+    useAuthStore.setState({ user: STUDENT, role: 'student', accessToken: 't' });
+    const fetch = stubApi({ profile: STUDENT, subjects: studentSubjects(), stats: studentStats() });
+    render(
+      <MemoryRouter initialEntries={['/student']}>
+        <AppRoutes />
+      </MemoryRouter>
+    );
+    await screen.findByText('Welcome back');
+    const meCalls = () => fetch.mock.calls.filter(([url]) => url.includes('/api/auth/me')).length;
+    expect(meCalls()).toBe(1);
+    await act(async () => useAuthStore.getState().setAccessToken('t2'));
+    expect(meCalls()).toBe(1);
+  });
+
+  it('highlights only the open page in the sidebar', async () => {
+    useAuthStore.setState({ user: ADMIN, role: 'admin', accessToken: 't' });
+    stubApi({ profile: ADMIN });
+    render(
+      <MemoryRouter initialEntries={['/admin/subjects']}>
+        <AppRoutes />
+      </MemoryRouter>
+    );
+    await screen.findByRole('heading', { name: 'Subjects' });
+    expect(screen.getAllByRole('link', { current: 'page', hidden: true })).toHaveLength(1);
+  });
+
+  it('keeps Home unhighlighted on other student pages', async () => {
+    useAuthStore.setState({ user: STUDENT, role: 'student', accessToken: 't' });
+    stubApi({ profile: STUDENT, subjects: studentSubjects(), stats: studentStats() });
+    render(
+      <MemoryRouter initialEntries={['/student/materials']}>
+        <AppRoutes />
+      </MemoryRouter>
+    );
+    await screen.findByRole('heading', { name: 'Resources' });
+    const current = screen.getAllByRole('link', { current: 'page', hidden: true });
+    expect(current.map((link) => link.getAttribute('href'))).toEqual(['/student/materials']);
   });
 });

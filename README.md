@@ -51,7 +51,7 @@ npm run dev
 
 ```bash
 ./venv/bin/pip install -r requirements.txt     # install/refresh deps
-./venv/bin/alembic upgrade head                # apply Postgres migrations
+./venv/bin/alembic upgrade head                # apply Postgres migrations (again after every pull)
 ./venv/bin/python -m app.seed                  # seed demo users (incl. admin)/subjects/quizzes
 # optional — for RAG Chat and Flashcard generation:
 ./venv/bin/python -m app.provision_qdrant      # create the Qdrant collection
@@ -63,12 +63,12 @@ npm run dev
 ```bash
 cd backend
 ./venv/bin/pip install -r requirements-dev.txt   # test-only deps (reportlab, …)
-./venv/bin/pytest          # full suite — offline, 103 tests pass (no external services)
+./venv/bin/pytest          # full suite — offline, 155 tests pass (no external services)
 ./venv/bin/pytest tests/test_smoke.py -q   # single file
 ```
 
 Frontend: `npm run lint` (oxlint), `npm run build`, and `npm test` (Vitest +
-Testing Library, 84 tests).
+Testing Library, 124 tests).
 
 ## Demo logins
 

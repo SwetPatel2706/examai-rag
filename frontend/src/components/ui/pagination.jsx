@@ -24,6 +24,7 @@ export function Pagination({ currentPage, totalPages, onPageChange, summary }) {
               key={page}
               type="button"
               onClick={() => onPageChange(page)}
+              aria-current={currentPage === page ? 'page' : undefined}
               className={cn(
                 'w-8 h-8 flex items-center justify-center rounded-lg font-label-sm text-label-sm transition-colors',
                 currentPage === page

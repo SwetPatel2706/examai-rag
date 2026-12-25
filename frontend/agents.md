@@ -12,8 +12,8 @@ this file only covers structure, routing, and state behavior.
 - `npm run dev` → Vite dev server with HMR on http://localhost:5173.
 - `npm run lint` → oxlint static checks.
 - `npm run build` → production build into `dist/`; `npm run preview` serves it.
-- `npm run test` → Vitest + Testing Library suite (mocked fetch, jsdom), 84
-  tests across 15 files. Run `npm run lint` + `npm run build` + `npm run test` for the full
+- `npm run test` → Vitest + Testing Library suite (mocked fetch, jsdom), 124
+  tests across 21 files. Run `npm run lint` + `npm run build` + `npm run test` for the full
   gate; plus a manual browser pass against a live backend.
 - The Vite dev server has **no proxy**: the app calls the API directly at
   `VITE_API_BASE_URL` (default `http://localhost:8000`, set in
@@ -47,6 +47,7 @@ drill-down into per-student detail) are two distinct screens — do not merge.
    - inline numbered citation markers `[1]` `[2]` on AI answers, hover shows
      a tooltip with **teacher name + material filename** (both required,
      every citation, no exceptions — this is the doubt-resolution mechanism)
+     plus the page, slide, paragraph or table it came from
    - collapsible "Materials Scope" side panel, materials grouped by teacher,
      checkboxes, adjustable per-session (not a one-time setup)
 5. Available Quizzes — list/cards, teacher-authored only. No student-facing
@@ -89,6 +90,14 @@ Zustand. Suggested slices: `authStore` (role, user), `subjectStore` (current
 subject context — shared between Dashboard, Subject Overview, and Chat's
 subject switcher), `materialScopeStore` (per-session selected material IDs,
 scoped to current subject, resets are NOT persisted server-side).
+
+Changing the current subject clears the chat's material selection, and signing
+out clears both. The flashcard dialog keeps its own selection.
+
+`useApi` keeps the last data on screen during `reload()`. Pass
+`keepPreviousData: true` where a filter or search box changes the key, or the
+page swaps to a skeleton and the box loses focus. Use one cache key for one
+shape of data: prefetchers in `lazyRoutes.js` must call the page's fetcher.
 
 Auth tokens are never persisted to `localStorage`. The refresh token is an
 HttpOnly cookie scoped to `/api/auth` (set on login, rotated by Supabase on

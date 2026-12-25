@@ -2,7 +2,9 @@ import React, { useEffect, useState, Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 
 import Login from './pages/Login';
+import NotFound from './pages/NotFound';
 import { loaders, preloadRoleData } from './lib/lazyRoutes';
+import { landingPath, roleHome } from './lib/roleHome';
 import useAuthStore from './store/authStore';
 import { fetchMe, refreshSession } from './api/auth';
 import { LoadingState } from './components/ui/states';
@@ -51,12 +53,6 @@ function RequireRole({ role, children }) {
   return children;
 }
 
-function roleHome(role) {
-  if (role === 'teacher') return '/teacher';
-  if (role === 'admin') return '/admin/users';
-  return '/student';
-}
-
 /**
  * Restores a session once on app load. The access token is memory-only, so
  * on a reload we silently re-mint it from the HttpOnly refresh cookie, then
@@ -64,7 +60,6 @@ function roleHome(role) {
  * flash the wrong role home.
  */
 function SessionBootstrap({ children }) {
-  const accessToken = useAuthStore((s) => s.accessToken);
   const setAccessToken = useAuthStore((s) => s.setAccessToken);
   const setUser = useAuthStore((s) => s.setUser);
   const clearAuth = useAuthStore((s) => s.clearAuth);
@@ -74,7 +69,9 @@ function SessionBootstrap({ children }) {
     let cancelled = false;
     async function restore() {
       try {
-        let token = accessToken;
+        // Read once instead of subscribing: later token refreshes and logins
+        // must not run the bootstrap again.
+        let token = useAuthStore.getState().accessToken;
         if (!token) {
           try {
             token = await refreshSession();
@@ -108,7 +105,7 @@ function SessionBootstrap({ children }) {
     return () => {
       cancelled = true;
     };
-  }, [accessToken, setAccessToken, setUser, clearAuth]);
+  }, [setAccessToken, setUser, clearAuth]);
 
   if (!ready) {
     return <LoadingState label="Restoring session…" />;
@@ -119,8 +116,9 @@ function SessionBootstrap({ children }) {
 function RedirectIfAuthed() {
   const accessToken = useAuthStore((s) => s.accessToken);
   const role = useAuthStore((s) => s.role);
+  const location = useLocation();
   if (accessToken && role) {
-    return <Navigate to={roleHome(role)} replace />;
+    return <Navigate to={landingPath(role, location.state?.from)} replace />;
   }
   return <Login />;
 }
@@ -200,6 +198,8 @@ export function AppRoutes() {
         {/* Legacy redirects for old routes */}
         <Route path="/student-old" element={<Navigate to="/student" replace />} />
         <Route path="/teacher-old" element={<Navigate to="/teacher" replace />} />
+
+        <Route path="*" element={<NotFound />} />
       </Routes>
     </SessionBootstrap>
   );

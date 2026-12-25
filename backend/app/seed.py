@@ -101,9 +101,10 @@ def _reconcile_quiz_questions(quiz_topic: str, existing: list, incoming: list[di
             existing_q.correct_option = q_data.get("correct_option", existing_q.correct_option)
             existing_q.topic_tag = q_data.get("topic_tag", existing_q.topic_tag)
             existing_q.difficulty = q_data.get("difficulty", existing_q.difficulty)
+            existing_q.position = index
             result.append(existing_q)
         else:
-            result.append(QuizQuestion(seed_key=key, **q_data))
+            result.append(QuizQuestion(seed_key=key, position=index, **q_data))
     return result
 
 
@@ -310,7 +311,7 @@ async def seed_data(with_rag: bool = False):
                     created_at=now - datetime.timedelta(days=21 - min(18, i * 2)),
                 )
                 quiz.questions = [
-                    QuizQuestion(seed_key=_question_seed_key(quiz_data["topic"], i), **q)
+                    QuizQuestion(seed_key=_question_seed_key(quiz_data["topic"], i), position=i, **q)
                     for i, q in enumerate(quiz_data["questions"])
                 ]
                 db.add(quiz)
@@ -391,8 +392,8 @@ async def seed_data(with_rag: bool = False):
                 created_at=now - datetime.timedelta(days=deck_data["days_ago"]),
             )
             deck.cards = [
-                Flashcard(front=c["front"], back=c["back"], mastery_state=c["mastery_state"])
-                for c in deck_data["cards"]
+                Flashcard(position=i, front=c["front"], back=c["back"], mastery_state=c["mastery_state"])
+                for i, c in enumerate(deck_data["cards"])
             ]
             db.add(deck)
             decks_created += 1

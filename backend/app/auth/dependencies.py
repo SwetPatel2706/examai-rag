@@ -6,28 +6,28 @@ import httpx
 
 from app.db.session import get_db
 from app.models.user import User
-from app.auth.supabase_client import supabase_auth
+from app.auth.supabase_client import (
+    SupabaseRateLimitError,
+    SupabaseUpstreamError,
+    supabase_auth,
+)
 
 security = HTTPBearer()
 
-async def get_current_user(
+async def get_authenticated_user_id(
     credentials: HTTPAuthorizationCredentials = Depends(security),
-    db: Session = Depends(get_db)
-) -> User:
-    """
-    Extract JWT from Authorization header, verify with Supabase Auth,
-    and fetch the user's database profile.
-    """
-    token = credentials.credentials
+) -> uuid.UUID:
+    """Verify the bearer token with Supabase Auth and return its user id."""
     try:
-        supabase_user = await supabase_auth.verify_token(token)
+        supabase_user = await supabase_auth.verify_token(credentials.credentials)
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=str(e),
             headers={"WWW-Authenticate": "Bearer"},
         ) from e
-    except httpx.HTTPError as e:
+    except (httpx.HTTPError, SupabaseRateLimitError, SupabaseUpstreamError) as e:
+        # Not a verdict on the token: 503 keeps the client's session intact.
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Authentication service unavailable",
@@ -39,22 +39,30 @@ async def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User ID not found in auth payload",
         )
-
     try:
-        user_uuid = uuid.UUID(user_id_str)
-    except ValueError:
+        return uuid.UUID(user_id_str)
+    except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid User ID format",
-        )
+        ) from e
 
-    user = db.query(User).filter(User.id == user_uuid).first()
+
+def get_current_user(
+    user_id: uuid.UUID = Depends(get_authenticated_user_id),
+    db: Session = Depends(get_db),
+) -> User:
+    """Load the verified user's database profile.
+
+    Deliberately a sync dependency: FastAPI runs it in the threadpool, so the
+    query never blocks the event loop.
+    """
+    user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User database profile not found",
         )
-
     return user
 
 

@@ -25,8 +25,8 @@ FastAPI. Routes are thin (HTTP only); logic lives in `app/services/`.
   synthetic material content so Chat/Flashcards resolve real citations (needs
   Qdrant reachable + downloads `all-MiniLM-L6-v2` on first use).
 - Provision the Qdrant collection: `./venv/bin/python -m app.provision_qdrant`
-- Tests: `./venv/bin/pytest` from `backend/` — **offline, 103 tests pass
-  (~1 s)**, no external services required. Single file:
+- Tests: `./venv/bin/pytest` from `backend/` — **offline, 155 tests pass
+  (~3 s)**, no external services required. Single file:
   `./venv/bin/pytest tests/test_smoke.py -q`.
 - No project-level Python linter/typecheck config; `pytest` is the gate.
   The `.vscode/settings.json` interpreter is pinned to `backend/venv/bin/python`
@@ -130,7 +130,8 @@ quizzes (
 )
 quiz_questions (
   id, quiz_id, question_text, options JSONB,
-  correct_option, topic_tag, difficulty
+  correct_option, topic_tag, difficulty,
+  position           -- authored order; always read questions by it
 )
 quiz_attempts (
   id, quiz_id, student_id,
@@ -142,7 +143,9 @@ flashcard_decks (
   source_material_ids JSONB, title, created_at
 )
 flashcards (
-  id, deck_id, front, back, mastery_state   -- 'new'|'learning'|'mastered'
+  id, deck_id, front, back,
+  mastery_state,     -- 'new'|'learning'|'mastered'
+  position           -- generated order; rating a card must not move it
 )
 ```
 `student_material_selection` is deliberately NOT a table — it's a request-time
@@ -172,7 +175,7 @@ per-run wipe/recreate. Every point payload:
   "chunk_text": "...",
   "chunk_index": 3,
   "source_locator": {
-    "type": "page|slide|paragraph",
+    "type": "page|slide|paragraph|table",
     "value": 4
   }
 }
@@ -240,6 +243,10 @@ Client config: full `https://` scheme, `timeout=60` (free-tier cold start),
   quality than per-slide even at equal hit-rate
 - PPTX reading-order bug: `python-pptx` shape iteration ≠ visual reading
   order — sort shapes by `(top, left)` before chunking, always
+- DOCX: the same word window, spanning paragraphs; the locator is the paragraph
+  (or table) the window starts in. DOCX and PPTX tables are read too.
+- A failed upload keeps its source file so the owner can Retry. An unreadable or
+  text-free file returns 422 with the reason (`UnreadableMaterialError`).
 - Sparse/title-only slides: prepend title to body or they lose meaning
 - Embeddings: local `all-MiniLM-L6-v2`, `.tolist()` to convert (newer
   sentence-transformers dropped the `convert_to_list` kwarg)
@@ -253,8 +260,8 @@ Client config: full `https://` scheme, `timeout=60` (free-tier cold start),
   block on it
 
 ## LLM usage (Gemini)
-- **Verify current model name before building.** `gemini-1.5-flash` 404'd in
-  practice runs — don't assume it. Confirm quota/billing on the team key early.
+- **Verify current model name before building.** `gemini-1.5-flash` and
+  `gemini-2.5-flash` have been retired; the default is `gemini-3.5-flash-lite`. Confirm quota/billing on the team key early.
 - Structured output: define the Pydantic schema first — it doubles as the
   prompt spec. On retry, include (1) verbatim error, (2) full bad response,
   (3) schema again. Generic "try again" only fixed ~50% of failures in
@@ -278,7 +285,9 @@ Both paths produce `quiz_questions` rows; `source` field just tags provenance.
 - **AI-assisted**: teacher picks materials + topic → same retriever as chat
   → Gemini generates N questions matching the `quiz_questions` schema →
   returned as `draft` → teacher edits/approves before `publish`. Reuse the
-  RAG retriever and the structured-output retry helper here.
+  RAG retriever and the structured-output retry helper here. Generation uses
+  `retrieve_for_generation`, which draws from every selected material; a plain
+  similarity search can return chunks from only one of them.
 All students in a subject take the same published quiz — no per-student quiz
 generation in Phase 1–3 (explicit v2 scope, do not build early).
 
@@ -287,6 +296,8 @@ generation in Phase 1–3 (explicit v2 scope, do not build early).
   distribution, weak topics, scoped to one quiz's attempts
 - `student_progress.py` — cross-quiz, per-student roster: avg score,
   completion ratio, last active, at-risk flag, feeds the drill-down view
+Every class figure (these two and the teacher dashboard) counts only students
+currently enrolled in the quiz's subject.
 No teacher→student messaging/broadcast service — flagged out of scope,
 do not build even though it appeared in a Stitch export.
 
@@ -298,4 +309,9 @@ values). Gate routes/services with `require_teacher` / `require_student` /
 `app/routes/admin.py` (`/api/admin/*`): user CRUD provisions both the
 Supabase Auth account and the local profile (same UUID, mirroring
 `seed.py:provision_user`; a failed local commit rolls back and deletes the
-orphan auth account). The seed provisions `admin@examai.com`.
+auth account it created, never one that already existed). The seed provisions
+`admin@examai.com`.
+
+A Supabase outage or rate limit is reported as 503, never as 401: the client
+treats 401 as "signed out". Logout always clears the refresh cookie, even with
+an expired token.

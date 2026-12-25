@@ -43,6 +43,9 @@ window.matchMedia =
     dispatchEvent: () => false,
   }));
 
+// jsdom does no layout, so it has no scrollIntoView (Chat calls it).
+window.HTMLElement.prototype.scrollIntoView ??= () => {};
+
 afterEach(() => {
   cleanup();
   window.localStorage.clear();

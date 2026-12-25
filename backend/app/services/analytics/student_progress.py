@@ -62,6 +62,14 @@ def _attempt_aggregates(
             func.max(QuizAttempt.submitted_at),
         )
         .join(Quiz, Quiz.id == QuizAttempt.quiz_id)
+        # Only attempts in subjects the student is still enrolled in: the
+        # completion denominator counts current enrollments, so attempts from
+        # a dropped subject would push completion past 100%.
+        .join(
+            StudentSubject,
+            (StudentSubject.student_id == QuizAttempt.student_id)
+            & (StudentSubject.subject_id == Quiz.subject_id),
+        )
         .filter(Quiz.subject_id.in_(subject_ids), Quiz.status == "published")
     )
     if student_ids:

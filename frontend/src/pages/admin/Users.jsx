@@ -278,12 +278,14 @@ export default function AdminUsers() {
 
   // Debounced server-side search: one request per pause, not per keystroke.
   React.useEffect(() => {
+    const next = searchInput.trim();
+    if (next === search) return undefined;
     const timer = setTimeout(() => {
-      setSearch(searchInput.trim());
+      setSearch(next);
       setPage(1);
     }, 300);
     return () => clearTimeout(timer);
-  }, [searchInput]);
+  }, [searchInput, search]);
 
   // Server-driven list (search/role/page) so users beyond the first page are
   // reachable. The key mirrors the params, keeping each view separately cached.
@@ -295,9 +297,17 @@ export default function AdminUsers() {
       size: PAGE_SIZE,
     }),
     [roleFilter, search, page],
-    { key: ['admin', 'users', roleFilter || 'all', search, page], staleMs: 60_000 }
+    { key: ['admin', 'users', roleFilter || 'all', search, page], staleMs: 60_000, keepPreviousData: true }
   );
   const { actionError, run } = useAdminAction([usersApi.reload]);
+
+  // Deleting the last user on the last page would leave an empty page.
+  const lastPage = usersApi.data && !usersApi.validating
+    ? Math.max(1, Math.ceil(usersApi.data.total / PAGE_SIZE))
+    : null;
+  React.useEffect(() => {
+    if (lastPage !== null) setPage((current) => Math.min(current, lastPage));
+  }, [lastPage]);
 
   // While the admin works here, warm the sibling admin lists during idle time.
   React.useEffect(() => {
@@ -350,7 +360,7 @@ export default function AdminUsers() {
         )}
       />
 
-      <ActionErrorBanner message={actionError} />
+      <ActionErrorBanner message={actionError || usersApi.error?.message} />
 
       <section className="bg-white rounded-2xl ambient-shadow overflow-hidden">
         <div className="p-sp-md pb-0">

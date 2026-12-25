@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import AppLayout from '@/components/layout/AppLayout';
 import MaterialScopePanel from '@/components/MaterialScopePanel';
+import MessageContent from '@/components/MessageContent';
 import useMaterialScopeStore from '@/store/materialScopeStore';
 import useSubjectStore from '@/store/subjectStore';
 import { EmptyState, ErrorState } from '@/components/ui/states';
@@ -12,68 +13,19 @@ import { listSubjects, listSubjectMaterials } from '@/api/subjects';
 import { askQuestion } from '@/api/chat';
 import { cn } from '@/lib/utils';
 import { groupByTeacher } from '@/lib/materials';
+import { formatLocator } from '@/lib/format';
 
 // Stable fallback so `subjects` keeps a constant identity while loading,
 // keeping the effect below from re-running on every render.
 const EMPTY_SUBJECTS = [];
 
-/**
- * Citation tooltip shown on hover over [N] markers.
- */
-function Citation({ num, teacherName, materialFilename }) {
-  const [show, setShow] = useState(false);
-  return (
-    <span className="relative inline-block">
-      <button
-        onMouseEnter={() => setShow(true)}
-        onMouseLeave={() => setShow(false)}
-        onFocus={() => setShow(true)}
-        onBlur={() => setShow(false)}
-        className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-primary text-on-primary text-[10px] font-bold mx-0.5 cursor-help align-super leading-none"
-        aria-label={`Citation ${num}: ${teacherName} — ${materialFilename}`}
-      >
-        {num}
-      </button>
-      {show && (
-        <span className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 z-50 w-52 bg-inverse-surface text-inverse-on-surface text-[12px] rounded-xl px-3 py-2 shadow-lg pointer-events-none whitespace-normal">
-          <span className="font-bold block">{teacherName}</span>
-          <span className="opacity-80">{materialFilename}</span>
-        </span>
-      )}
-    </span>
-  );
-}
-
-/**
- * Parses message text and replaces [N] with <Citation> components.
- * Citations array: [{num, teacherName, materialFilename}]
- */
-function MessageContent({ text, citations = [] }) {
-  if (!citations.length) return <span>{text}</span>;
-
-  const parts = text.split(/(\[\d+\])/g);
-  return (
-    <>
-      {parts.map((part, i) => {
-        const match = part.match(/^\[(\d+)\]$/);
-        if (match) {
-          const num = parseInt(match[1], 10);
-          const cite = citations.find((c) => c.num === num);
-          return cite ? (
-            <Citation key={i} num={num} teacherName={cite.teacherName} materialFilename={cite.materialFilename} />
-          ) : (
-            <span key={i}>{part}</span>
-          );
-        }
-        return <span key={i}>{part}</span>;
-      })}
-    </>
-  );
-}
+// Mirrors the API's limits on a question.
+const MIN_QUESTION_LENGTH = 3;
+const MAX_QUESTION_LENGTH = 4000;
 
 export default function Chat() {
   const { currentSubjectId, setCurrentSubject, setSubjects } = useSubjectStore();
-  const { selectedIds, deselectAll, getSelectedArray } = useMaterialScopeStore();
+  const { selectedIds, getSelectedArray } = useMaterialScopeStore();
 
   const subjectsApi = useApi(listSubjects, [], { key: ['subjects'], staleMs: 60_000 });
 
@@ -83,8 +35,9 @@ export default function Chat() {
   }, []);
 
   const subjects = subjectsApi.data ?? EMPTY_SUBJECTS;
-  const activeSubjectId = currentSubjectId ?? subjects[0]?.id;
-  const activeSubject = subjects.find((s) => s.id === activeSubjectId);
+  // Fall back when the remembered subject is no longer one of ours.
+  const activeSubject = subjects.find((s) => s.id === currentSubjectId) ?? subjects[0];
+  const activeSubjectId = activeSubject?.id;
 
   useEffect(() => {
     if (subjectsApi.data) setSubjects(subjectsApi.data);
@@ -97,14 +50,12 @@ export default function Chat() {
   );
   const materialsByTeacher = groupByTeacher(materialsApi.data?.items);
 
-  // Default to the first subject when none is selected yet.
   useEffect(() => {
-    if (!currentSubjectId && subjects.length > 0) {
-      setCurrentSubject(subjects[0].id);
-    }
-  }, [currentSubjectId, subjects, setCurrentSubject]);
+    if (activeSubjectId) setCurrentSubject(activeSubjectId);
+  }, [activeSubjectId, setCurrentSubject]);
 
-  const [scopeOpen, setScopeOpen] = useState(true);
+  // Open by default where there is room beside the conversation.
+  const [scopeOpen, setScopeOpen] = useState(() => window.matchMedia('(min-width: 768px)').matches);
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -122,7 +73,7 @@ export default function Chat() {
         {
           id: 'init',
           role: 'assistant',
-          text: `Hello! I'm your AI study assistant for **${activeSubject.name}**. Select materials on the left, then ask me anything.`,
+          text: `Hello! I'm your AI study assistant for **${activeSubject.name}**. Choose study materials, then ask me anything.`,
           citations: [],
         },
       ]);
@@ -133,7 +84,6 @@ export default function Chat() {
     if (id === activeSubjectId) return;
     epochRef.current += 1;
     setCurrentSubject(id);
-    deselectAll();
     setLoading(false);
     setMessages([
       {
@@ -149,13 +99,19 @@ export default function Chat() {
     const q = input.trim();
     if (!q || loading) return;
 
+    let hint = null;
     if (selectedIds.size === 0) {
+      hint = 'Please select at least one study material from the materials panel so I can answer from the right sources.';
+    } else if (q.length < MIN_QUESTION_LENGTH) {
+      hint = `Please type a longer question (at least ${MIN_QUESTION_LENGTH} characters).`;
+    }
+    if (hint) {
       setMessages((prev) => [
         ...prev,
         {
           id: `hint-${Date.now()}`,
           role: 'assistant',
-          text: 'Please select at least one study material from the panel on the left so I can answer from the right sources.',
+          text: hint,
           citations: [],
         },
       ]);
@@ -231,10 +187,11 @@ export default function Chat() {
   return (
     <AppLayout role="student">
       {/* Two-panel layout fills the content area */}
-      <div className="flex gap-0 h-[calc(100vh-96px)] -m-margin-desktop">
+      <div className="flex gap-0 h-dvh -mx-margin-mobile -mb-margin-mobile -mt-20 lg:-m-margin-desktop">
 
         {/* ── Left: Materials Scope Panel ── */}
         <aside
+          inert={!scopeOpen}
           className={cn(
             'flex-shrink-0 border-r border-outline-variant bg-white transition-all duration-300 overflow-y-auto custom-scrollbar',
             scopeOpen ? 'w-72 p-sp-md' : 'w-0 p-0 overflow-hidden'
@@ -252,39 +209,35 @@ export default function Chat() {
         {/* ── Right: Chat Area ── */}
         <div className="flex-1 flex flex-col min-w-0">
           {/* Chat Toolbar */}
-          <div className="flex items-center gap-3 px-sp-md py-sp-sm border-b border-outline-variant bg-white shrink-0">
+          <div className="flex items-center gap-3 pl-16 lg:pl-sp-md pr-sp-md py-sp-sm border-b border-outline-variant bg-white shrink-0">
             {/* Toggle scope panel */}
             <button
               onClick={() => setScopeOpen((v) => !v)}
               title={scopeOpen ? 'Hide materials' : 'Show materials'}
+              aria-label={scopeOpen ? 'Hide materials' : 'Show materials'}
+              aria-expanded={scopeOpen}
               className="p-sp-xs rounded-lg hover:bg-surface-container-low text-secondary transition-colors"
             >
-              <span className="material-symbols-outlined">{scopeOpen ? 'menu_open' : 'menu'}</span>
+              <span className="material-symbols-outlined">{scopeOpen ? 'menu_open' : 'checklist'}</span>
             </button>
 
-            {/* Subject switcher */}
-            <div className="flex items-center gap-2 flex-1">
-              <span className="font-label-sm text-label-sm text-secondary uppercase tracking-wider">Subject:</span>
-              <div className="flex gap-2 flex-wrap">
+            <div className="flex items-center gap-2 flex-1 min-w-0">
+              <label htmlFor="chat-subject" className="hidden sm:inline font-label-sm text-label-sm text-secondary uppercase tracking-wider">Subject:</label>
+              <select
+                id="chat-subject"
+                aria-label="Subject"
+                value={activeSubjectId}
+                onChange={(e) => handleSubjectChange(e.target.value)}
+                className="h-10 min-w-0 max-w-full truncate border border-outline-variant rounded-xl px-3 font-label-md text-label-md outline-none focus:border-primary bg-white"
+              >
                 {subjects.map((s) => (
-                  <button
-                    key={s.id}
-                    onClick={() => handleSubjectChange(s.id)}
-                    className={cn(
-                      'px-3 py-1 rounded-full font-label-md text-label-md transition-all',
-                      s.id === activeSubjectId
-                        ? 'bg-primary text-on-primary'
-                        : 'bg-surface-container-low text-secondary hover:bg-primary-fixed'
-                    )}
-                  >
-                    {s.name}
-                  </button>
+                  <option key={s.id} value={s.id}>{s.name}</option>
                 ))}
-              </div>
+              </select>
             </div>
 
-            <span className="font-label-sm text-label-sm text-secondary">
-              {selectedIds.size} material{selectedIds.size !== 1 ? 's' : ''} selected
+            <span className="font-label-sm text-label-sm text-secondary shrink-0">
+              {selectedIds.size} selected
             </span>
           </div>
 
@@ -305,12 +258,15 @@ export default function Chat() {
                         : 'bg-white text-on-surface ambient-shadow rounded-bl-sm'
                   )}
                 >
-                  <MessageContent text={msg.text} citations={msg.citations} />
+                  {msg.role === 'user'
+                    ? <p className="whitespace-pre-wrap break-words">{msg.text}</p>
+                    : <MessageContent text={msg.text} citations={msg.citations} />}
                   {msg.citations.length > 0 && (
                     <div className="mt-3 pt-3 border-t border-outline-variant/30 space-y-1">
                       {msg.citations.map((c) => (
                         <p key={c.num} className="text-[12px] text-secondary">
                           <span className="font-bold text-primary">[{c.num}]</span> {c.teacherName} — {c.materialFilename}
+                          {formatLocator(c.sourceLocator) && ` · ${formatLocator(c.sourceLocator)}`}
                         </p>
                       ))}
                     </div>
@@ -344,6 +300,8 @@ export default function Chat() {
                 rows={1}
                 className="flex-1 bg-transparent resize-none outline-none font-body-md text-body-md text-on-surface placeholder:text-secondary max-h-40 min-h-[24px]"
                 placeholder="Ask about your study material…"
+                aria-label="Your question"
+                maxLength={MAX_QUESTION_LENGTH}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={handleKeyDown}
@@ -351,6 +309,7 @@ export default function Chat() {
               <button
                 onClick={sendMessage}
                 disabled={!input.trim() || loading}
+                aria-label="Send question"
                 className="w-10 h-10 flex items-center justify-center rounded-xl bg-primary text-on-primary disabled:opacity-40 hover:scale-95 transition-all duration-150"
               >
                 <span className="material-symbols-outlined text-[20px]" style={{ fontVariationSettings: "'FILL' 1" }}>send</span>

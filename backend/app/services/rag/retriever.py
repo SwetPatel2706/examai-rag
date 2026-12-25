@@ -9,7 +9,7 @@ from app.models.material import Material
 from app.models.user import User
 from app.services.ingestion.embedder import LocalEmbedder
 from app.services.subject_service import check_subject_access
-from app.utils.qdrant_client import QdrantStore
+from app.utils.qdrant_client import get_qdrant_store
 
 
 @dataclass(frozen=True)
@@ -37,7 +37,7 @@ def authorize_materials(db: Session, user: User, subject_id: UUID, material_ids:
 
 class MaterialRetriever:
     def __init__(self, qdrant=None, embedder=None):
-        self.qdrant = qdrant or QdrantStore()
+        self.qdrant = qdrant or get_qdrant_store()
         self.embedder = embedder or LocalEmbedder(settings.EMBEDDING_MODEL)
 
     def retrieve_for(self, question: str, db: Session, user: User, subject_id: UUID, material_ids: list[UUID]) -> list[RetrievedChunk]:
@@ -47,10 +47,21 @@ class MaterialRetriever:
         return [RetrievedChunk(i, point.payload or {}) for i, point in enumerate(points, 1)]
 
 
-def build_context(chunks: list[RetrievedChunk]) -> str:
+    def retrieve_for_generation(self, topic: str, db: Session, user: User, subject_id: UUID, material_ids: list[UUID]) -> list[RetrievedChunk]:
+        """Retrieval for quiz/flashcard generation: more chunks than a chat
+        answer needs, spread over every selected material."""
+        authorized_ids = authorize_materials(db, user, subject_id, material_ids)
+        query_vector = self.embedder.embed([topic])[0]
+        points = self.qdrant.query_per_material(
+            query_vector, subject_id, authorized_ids, limit=settings.RAG_GENERATION_TOP_K
+        )
+        return [RetrievedChunk(i, point.payload or {}) for i, point in enumerate(points, 1)]
+
+
+def build_context(chunks: list[RetrievedChunk], max_chars: int | None = None) -> str:
     parts: list[str] = []
     used = 0
-    max_chars = settings.RAG_MAX_CONTEXT_CHARS
+    max_chars = max_chars or settings.RAG_MAX_CONTEXT_CHARS
     for chunk in chunks:
         text = str(chunk.payload.get("chunk_text", "")).strip()
         if not text:

@@ -27,7 +27,7 @@ function QuizCard({ quiz, onAction }) {
       <div className="flex items-center justify-between">
         <span className="font-label-sm text-label-sm text-secondary uppercase tracking-wider">{quiz.subject}</span>
         <span className={cn('flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold', cfg.bg)}>
-          <span className="material-symbols-outlined text-[14px]">{cfg.icon}</span>
+          <span aria-hidden="true" className="material-symbols-outlined text-[14px]">{cfg.icon}</span>
           {cfg.label}
         </span>
       </div>
@@ -38,11 +38,11 @@ function QuizCard({ quiz, onAction }) {
       {/* Meta */}
       <div className="flex items-center gap-4 text-secondary font-label-sm text-label-sm">
         <span className="flex items-center gap-1">
-          <span className="material-symbols-outlined text-[16px]">help_outline</span>
+          <span aria-hidden="true" className="material-symbols-outlined text-[16px]">help_outline</span>
           {quiz.questions} questions
         </span>
         <span className="flex items-center gap-1">
-          <span className="material-symbols-outlined text-[16px]">person</span>
+          <span aria-hidden="true" className="material-symbols-outlined text-[16px]">person</span>
           {quiz.teacher}
         </span>
       </div>

@@ -3,13 +3,14 @@ import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { ProgressBar } from '@/components/ui/shared';
 import { LoadingState, ErrorState } from '@/components/ui/states';
 import { useApi } from '@/lib/useApi';
-import { listMyAttempts } from '@/api/quizzes';
+import { getLatestAttempt } from '@/api/quizzes';
 
 function gradeLabel(score) {
   if (score >= 90) return { letter: 'A', color: 'text-tertiary', bg: 'bg-tertiary-fixed/30' };
   if (score >= 80) return { letter: 'B', color: 'text-primary', bg: 'bg-primary-fixed' };
   if (score >= 70) return { letter: 'C', color: 'text-secondary', bg: 'bg-secondary-container' };
-  return { letter: 'D', color: 'text-error', bg: 'bg-error-container' };
+  if (score >= 60) return { letter: 'D', color: 'text-error', bg: 'bg-error-container' };
+  return { letter: 'F', color: 'text-error', bg: 'bg-error-container' };
 }
 
 export default function QuizResults() {
@@ -24,11 +25,7 @@ export default function QuizResults() {
     : ['students', 'me', 'attempts', 'quiz', id];
 
   const { data: fetched, loading, error, reload } = useApi(
-    async () => {
-      if (liveAttempt) return liveAttempt;
-      const attempts = await listMyAttempts({ quizId: id });
-      return [...(attempts.items || [])].sort((a, b) => new Date(b.submittedAt || 0) - new Date(a.submittedAt || 0))[0] ?? null;
-    },
+    async () => liveAttempt ?? getLatestAttempt(id),
     [id, liveAttempt?.id],
     { key: attemptKey, staleMs: 30_000 }
   );
@@ -52,8 +49,14 @@ export default function QuizResults() {
   const attempt = fetched;
   if (!attempt) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-surface">
+      <div className="min-h-screen flex flex-col items-center justify-center gap-sp-md bg-surface">
         <p className="text-on-surface-variant font-body-md text-body-md">No results found for this quiz.</p>
+        <button
+          onClick={() => navigate('/student/quizzes')}
+          className="h-12 px-8 rounded-2xl bg-primary text-on-primary font-label-md text-label-md"
+        >
+          Back to Quizzes
+        </button>
       </div>
     );
   }
@@ -112,7 +115,9 @@ export default function QuizResults() {
           <div className="space-y-3">
             {questions.map((q, qi) => (
               <div key={q.id} className={`bg-white rounded-2xl p-sp-md border-l-4 ${q.isCorrect ? 'border-tertiary' : 'border-error'}`}>
-                <p className="font-label-sm text-label-sm text-secondary uppercase mb-1">Q{qi + 1}</p>
+                <p className="font-label-sm text-label-sm text-secondary uppercase mb-1">
+                  Q{qi + 1}{q.selected === null && <span className="text-error"> · Not answered</span>}
+                </p>
                 <p className="font-body-md text-body-md text-on-surface mb-3">{q.stem}</p>
                 <div className="space-y-1">
                   {q.options.map((opt, oi) => {
@@ -124,7 +129,7 @@ export default function QuizResults() {
                         className={`flex items-center gap-2 px-3 py-2 rounded-lg text-[13px] font-label-md ${isAns ? 'bg-tertiary-fixed/30 text-tertiary font-bold' : isUser && !isAns ? 'bg-error-container text-error' : 'text-on-surface-variant'
                           }`}
                       >
-                        <span className="material-symbols-outlined text-[16px]">
+                        <span aria-hidden="true" className="material-symbols-outlined text-[16px]">
                           {isAns ? 'check_circle' : isUser ? 'cancel' : 'radio_button_unchecked'}
                         </span>
                         {opt}

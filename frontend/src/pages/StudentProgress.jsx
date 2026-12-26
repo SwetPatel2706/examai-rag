@@ -11,6 +11,7 @@ import { runWhenIdle } from '@/lib/idlePrefetch';
 import { getStudentProgress, getStudentProgressDetail, getTeacherSubjects } from '@/api/analytics';
 
 function ScoreBadge({ score }) {
+  if (score === null || score === undefined) return <span className="text-secondary">—</span>;
   const style =
     score >= 80 ? 'bg-tertiary-fixed/30 text-tertiary' :
     score >= 60 ? 'bg-primary-fixed text-primary' :
@@ -32,12 +33,12 @@ export default function StudentProgress() {
   const rosterApi = useApi(
     () => getStudentProgress({ subjectId: subjectFilter === 'all' ? undefined : subjectFilter }),
     [subjectFilter],
-    { key: ['student-progress', subjectFilter], staleMs: 30_000 }
+    { key: ['student-progress', subjectFilter], staleMs: 30_000, keepPreviousData: true }
   );
   const detailApi = useApi(
     () => getStudentProgressDetail(selectedStudentId),
     [selectedStudentId],
-    { key: ['student-progress', selectedStudentId], staleMs: 30_000, enabled: !!selectedStudentId }
+    { key: ['student-progress', 'detail', selectedStudentId], staleMs: 30_000, enabled: !!selectedStudentId }
   );
 
   if (subjectsApi.loading || rosterApi.loading) {
@@ -79,16 +80,18 @@ export default function StudentProgress() {
       {/* Filters */}
       <div className="flex items-center gap-sp-md mb-sp-lg flex-wrap">
         <div className="relative">
-          <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-secondary text-[18px]">search</span>
+          <span aria-hidden="true" className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-secondary text-[18px]">search</span>
           <input
             type="text"
             className="pl-10 pr-4 h-10 border border-outline-variant rounded-xl font-label-md text-label-md outline-none focus:border-primary bg-white transition-colors"
             placeholder="Search students…"
+            aria-label="Search students"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
         <select
+          aria-label="Filter by subject"
           className="h-10 px-sp-md border border-outline-variant rounded-xl font-label-md text-label-md outline-none focus:border-primary bg-white"
           value={subjectFilter}
           onChange={(e) => { setSubjectFilter(e.target.value); setSelectedStudentId(null); }}
@@ -101,7 +104,7 @@ export default function StudentProgress() {
 
         {/* At-risk summary chip */}
         <div className="ml-auto flex items-center gap-2 bg-error-container px-3 py-2 rounded-xl">
-          <span className="material-symbols-outlined text-error text-[18px]">warning</span>
+          <span aria-hidden="true" className="material-symbols-outlined text-error text-[18px]">warning</span>
           <span className="font-label-md text-label-md text-error font-bold">
             {atRiskCount} at-risk
           </span>
@@ -112,12 +115,12 @@ export default function StudentProgress() {
         <EmptyState
           icon="groups"
           title="No students found"
-          description={search ? 'Try a different search term.' : 'Students appear here after they take their first quiz.'}
+          description={search ? 'Try a different search term.' : 'Students appear here once they are enrolled in your subjects.'}
         />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-sp-lg">
           {/* Roster table */}
-          <div className={cn('bg-white rounded-2xl ambient-shadow overflow-hidden', selectedStudent ? 'lg:col-span-2' : 'lg:col-span-3')}>
+          <div className={cn('bg-white rounded-2xl ambient-shadow overflow-hidden', selectedStudentId ? 'lg:col-span-2' : 'lg:col-span-3')}>
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-surface-container-high bg-surface-container-low/50">
@@ -172,15 +175,17 @@ export default function StudentProgress() {
                       <td className="px-sp-md py-sp-md">
                         {s.atRisk ? (
                           <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-error-container text-error text-[11px] font-bold w-fit">
-                            <span className="material-symbols-outlined text-[14px]">warning</span>
+                            <span aria-hidden="true" className="material-symbols-outlined text-[14px]">warning</span>
                             At Risk
                           </span>
+                        ) : !s.assessed ? (
+                          <span className="px-2 py-0.5 rounded-full bg-surface-container-high text-on-surface-variant text-[11px] font-bold">No attempts</span>
                         ) : (
                           <span className="px-2 py-0.5 rounded-full bg-tertiary-fixed/20 text-tertiary text-[11px] font-bold">On Track</span>
                         )}
                       </td>
                       <td className="px-sp-md py-sp-md text-right">
-                        <span className="material-symbols-outlined text-outline group-hover:text-primary transition-colors text-[18px]">
+                        <span aria-hidden="true" className="material-symbols-outlined text-outline group-hover:text-primary transition-colors text-[18px]">
                           {isSelected ? 'expand_less' : 'chevron_right'}
                         </span>
                       </td>
@@ -204,15 +209,16 @@ export default function StudentProgress() {
                     <h3 className="font-headline-md text-headline-md text-on-background">{selectedStudent.name}</h3>
                     <button
                       onClick={() => setSelectedStudentId(null)}
+                      aria-label="Close student details"
                       className="p-sp-xs rounded-lg hover:bg-surface-container-low text-secondary transition-colors"
                     >
-                      <span className="material-symbols-outlined text-[18px]">close</span>
+                      <span aria-hidden="true" className="material-symbols-outlined text-[18px]">close</span>
                     </button>
                   </div>
 
                   <div className="grid grid-cols-2 gap-sp-sm mb-sp-md">
                     {[
-                      { label: 'Avg Score', value: `${selectedStudent.avgScore}%`, color: selectedStudent.avgScore >= 70 ? 'text-tertiary' : 'text-error' },
+                      { label: 'Avg Score', value: selectedStudent.avgScore === null ? '—' : `${selectedStudent.avgScore}%`, color: selectedStudent.avgScore === null ? 'text-secondary' : selectedStudent.avgScore >= 60 ? 'text-tertiary' : 'text-error' },
                       { label: 'Completion', value: `${selectedStudent.completionPct}%`, color: 'text-primary' },
                     ].map((stat) => (
                       <div key={stat.label} className="bg-surface-container-low rounded-xl p-3 text-center">
@@ -254,7 +260,7 @@ export default function StudentProgress() {
                     return (
                       <div className="mt-sp-md p-3 bg-error-container rounded-xl">
                         <div className="flex items-center gap-2 mb-1">
-                          <span className="material-symbols-outlined text-error text-[18px]">warning</span>
+                          <span aria-hidden="true" className="material-symbols-outlined text-error text-[18px]">warning</span>
                           <span className="font-label-md text-label-md text-error font-bold">At Risk</span>
                         </div>
                         <p className="font-label-sm text-label-sm text-on-error-container">

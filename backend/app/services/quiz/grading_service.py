@@ -2,9 +2,9 @@ from uuid import UUID
 
 from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
-from app.models.quiz import QuizAttempt, QuizQuestion
+from app.models.quiz import Quiz, QuizAttempt, QuizQuestion
 from app.models.user import User
 from app.schemas.quiz import (
     QuizAttemptQuestionResult,
@@ -12,25 +12,7 @@ from app.schemas.quiz import (
     WeakTopicOut,
 )
 from app.services.quiz.manual_service import get_student_quiz
-
-
-def _normalize_answers(question_map: dict[str, QuizQuestion], answers: dict[str, str]) -> dict[str, str]:
-    """Validate every answer references a real question and a valid option."""
-    normalized: dict[str, str] = {}
-    for question_id, selected in answers.items():
-        question = question_map.get(str(question_id))
-        if question is None:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Answer references an unknown question: {question_id}",
-            )
-        if selected not in question.options:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Answer for question {question_id} is not one of its options",
-            )
-        normalized[str(question_id)] = selected
-    return normalized
+from app.services.quiz.session_service import get_session, is_overdue, normalize_answers
 
 
 def compute_weak_topics(question_map: dict[str, QuizQuestion], answers: dict[str, str]) -> list[dict]:
@@ -76,8 +58,15 @@ def submit_attempt(db: Session, student: User, quiz_id: UUID, answers: dict[str,
     if existing:
         return existing
 
+    session = get_session(db, quiz_id, student_id)
+    if session is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Start the quiz before submitting it.")
     question_map = {str(q.id): q for q in quiz.questions}
-    normalized = _normalize_answers(question_map, answers)
+    if is_overdue(quiz, session):
+        # Too late to change anything: grade what was saved in time.
+        normalized = session.answers or {}
+    else:
+        normalized = normalize_answers(question_map, answers)
 
     total = len(question_map)
     correct_count = sum(
@@ -128,8 +117,11 @@ def list_own_attempts(
     if quiz_id is not None:
         query = query.filter(QuizAttempt.quiz_id == quiz_id)
     total = query.count()
+    # serialize_attempt reads the quiz, its questions and its subject.
+    quiz = joinedload(QuizAttempt.quiz)
     items = (
-        query.order_by(QuizAttempt.submitted_at.desc(), QuizAttempt.id.desc())
+        query.options(quiz.selectinload(Quiz.questions), quiz.joinedload(Quiz.subject))
+        .order_by(QuizAttempt.submitted_at.desc(), QuizAttempt.id.desc())
         .offset((page - 1) * size)
         .limit(size)
         .all()

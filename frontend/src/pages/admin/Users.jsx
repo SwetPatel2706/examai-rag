@@ -18,13 +18,22 @@ import { useApi } from '@/lib/useApi';
 import { runWhenIdle } from '@/lib/idlePrefetch';
 import { preloadAdminSiblingsIdle } from '@/lib/lazyRoutes';
 import { toast } from '@/store/toastStore';
-import { createAdminUser, deleteAdminUser, getAdminUserSubjects, listAdminUsers, updateAdminUser } from '@/api/admin';
+import {
+  createAdminUser,
+  deleteAdminUser,
+  getAdminUserSubjects,
+  getUserContent,
+  listAdminUsers,
+  transferUserContent,
+  updateAdminUser,
+} from '@/api/admin';
 import {
   ActionErrorBanner,
   Field,
   FormError,
   RoleBadge,
 } from './common';
+import TransferContentDialog from './TransferContentDialog';
 
 function AddUserDialog({ open, onOpenChange, onCreate }) {
   const [email, setEmail] = useState('');
@@ -252,7 +261,7 @@ function UserSubjectList({ userId, role }) {
           key={s.id}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container font-label-md text-label-md text-on-surface"
         >
-          <span className="material-symbols-outlined text-[16px] text-secondary">library_books</span>
+          <span aria-hidden="true" className="material-symbols-outlined text-[16px] text-secondary">library_books</span>
           {s.name}
         </li>
       ))}
@@ -275,15 +284,18 @@ export default function AdminUsers() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editUser, setEditUser] = useState(null);
   const [expandedUserId, setExpandedUserId] = useState(null);
+  const [transfer, setTransfer] = useState(null); // { teacher, content, thenDelete }
 
   // Debounced server-side search: one request per pause, not per keystroke.
   React.useEffect(() => {
+    const next = searchInput.trim();
+    if (next === search) return undefined;
     const timer = setTimeout(() => {
-      setSearch(searchInput.trim());
+      setSearch(next);
       setPage(1);
     }, 300);
     return () => clearTimeout(timer);
-  }, [searchInput]);
+  }, [searchInput, search]);
 
   // Server-driven list (search/role/page) so users beyond the first page are
   // reachable. The key mirrors the params, keeping each view separately cached.
@@ -295,9 +307,17 @@ export default function AdminUsers() {
       size: PAGE_SIZE,
     }),
     [roleFilter, search, page],
-    { key: ['admin', 'users', roleFilter || 'all', search, page], staleMs: 60_000 }
+    { key: ['admin', 'users', roleFilter || 'all', search, page], staleMs: 60_000, keepPreviousData: true }
   );
   const { actionError, run } = useAdminAction([usersApi.reload]);
+
+  // Deleting the last user on the last page would leave an empty page.
+  const lastPage = usersApi.data && !usersApi.validating
+    ? Math.max(1, Math.ceil(usersApi.data.total / PAGE_SIZE))
+    : null;
+  React.useEffect(() => {
+    if (lastPage !== null) setPage((current) => Math.min(current, lastPage));
+  }, [lastPage]);
 
   // While the admin works here, warm the sibling admin lists during idle time.
   React.useEffect(() => {
@@ -325,11 +345,27 @@ export default function AdminUsers() {
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   async function handleDelete(u) {
-    const ok = window.confirm(`Delete "${u.name}" (${u.email})? This removes them for all subjects.`);
-    if (!ok) return;
     await run(async () => {
+      // A teacher's materials and quizzes need a new owner before they go.
+      const content = u.role === 'teacher' ? await getUserContent(u.id) : [];
+      if (content.length > 0) {
+        setTransfer({ teacher: u, content, thenDelete: true });
+        return;
+      }
+      const consequence = u.role === 'student'
+        ? 'Their quiz results and flashcards are deleted too.'
+        : 'This removes them from all subjects.';
+      if (!window.confirm(`Delete "${u.name}" (${u.email})? ${consequence}`)) return;
       await deleteAdminUser(u.id);
       toast.success('User deleted');
+    }, { rethrow: false });
+  }
+
+  async function openTransfer(u) {
+    await run(async () => {
+      const content = await getUserContent(u.id);
+      if (content.length > 0) setTransfer({ teacher: u, content, thenDelete: false });
+      else toast.success(`${u.name} has no materials or quizzes to transfer`);
     }, { rethrow: false });
   }
 
@@ -344,13 +380,13 @@ export default function AdminUsers() {
             onClick={() => setDialogOpen(true)}
             className="h-10 px-6 bg-primary text-on-primary font-label-md text-label-md rounded-full flex items-center gap-2 hover:scale-95 transition-all duration-150 shadow-md"
           >
-            <span className="material-symbols-outlined text-[18px]">person_add</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[18px]">person_add</span>
             Add user
           </button>
         )}
       />
 
-      <ActionErrorBanner message={actionError} />
+      <ActionErrorBanner message={actionError || usersApi.error?.message} />
 
       <section className="bg-white rounded-2xl ambient-shadow overflow-hidden">
         <div className="p-sp-md pb-0">
@@ -360,7 +396,7 @@ export default function AdminUsers() {
           />
           <div className="flex items-center gap-sp-md mb-sp-md flex-wrap">
             <div className="relative">
-              <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-secondary text-[18px]">search</span>
+              <span aria-hidden="true" className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-secondary text-[18px]">search</span>
               <input
                 type="text"
                 value={searchInput}
@@ -442,7 +478,7 @@ export default function AdminUsers() {
                         aria-label={`Edit ${u.name}`}
                         className="p-sp-xs rounded-lg hover:bg-surface-container text-outline hover:text-primary transition-colors opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
                       >
-                        <span className="material-symbols-outlined text-[18px]">edit</span>
+                        <span aria-hidden="true" className="material-symbols-outlined text-[18px]">edit</span>
                       </button>
                       <button
                         type="button"
@@ -451,7 +487,7 @@ export default function AdminUsers() {
                         aria-label={`Delete ${u.name}`}
                         className="p-sp-xs rounded-lg hover:bg-error-container text-outline hover:text-error transition-colors opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
                       >
-                        <span className="material-symbols-outlined text-[18px]">delete</span>
+                        <span aria-hidden="true" className="material-symbols-outlined text-[18px]">delete</span>
                       </button>
                       <button
                         type="button"
@@ -472,6 +508,15 @@ export default function AdminUsers() {
                       <tr className="bg-surface-container-low/50">
                         <td colSpan={3} className="px-sp-md py-sp-sm">
                           <UserSubjectList userId={u.id} role={u.role} />
+                          {u.role === 'teacher' && (
+                            <button
+                              type="button"
+                              onClick={() => openTransfer(u)}
+                              className="mb-2 font-label-md text-label-md text-primary hover:underline"
+                            >
+                              Transfer materials and quizzes…
+                            </button>
+                          )}
                         </td>
                       </tr>
                     )}
@@ -500,6 +545,19 @@ export default function AdminUsers() {
           });
         }}
       />
+      {transfer && (
+        <TransferContentDialog
+          {...transfer}
+          onClose={() => setTransfer(null)}
+          onSubmit={async (choice) => {
+            await run(async () => {
+              await transferUserContent(transfer.teacher.id, choice);
+              if (transfer.thenDelete) await deleteAdminUser(transfer.teacher.id);
+              toast.success(transfer.thenDelete ? 'Content transferred and user deleted' : 'Content transferred');
+            });
+          }}
+        />
+      )}
       <EditUserDialog
         user={editUser}
         onClose={() => setEditUser(null)}

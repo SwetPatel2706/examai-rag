@@ -1,5 +1,14 @@
+from http import HTTPStatus
 from typing import Any, Optional
 from pydantic import BaseModel, model_validator
+
+
+def error_code(status_code: int) -> str:
+    """Machine-readable code of an HTTP error, e.g. ``NOT_FOUND`` for 404."""
+    try:
+        return HTTPStatus(status_code).name
+    except ValueError:
+        return "HTTP_ERROR"
 
 
 class ErrorDetail(BaseModel):

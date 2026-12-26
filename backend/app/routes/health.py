@@ -1,62 +1,39 @@
-from typing import Any, Dict
-from fastapi import APIRouter, Request
+import logging
+
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
 from app.config import settings
+from app.db.session import get_db
 from app.schemas.common import StandardResponse
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/health", tags=["Health"])
 
-# Required integration settings — if any are absent, the service cannot
-# operate correctly.  The dependency check returns 503 so load balancers and
-# readiness probes can remove the instance from rotation.
-_REQUIRED_SETTINGS = {
-    "database": "DATABASE_URL",
-    "supabase": "SUPABASE_URL",
-    "qdrant": "QDRANT_URL",
-    "gemini": "GEMINI_API_KEY",
-}
-
 
 @router.get("", response_model=StandardResponse)
-def health_check(request: Request) -> Dict[str, Any]:
-    request_id = getattr(request.state, "request_id", "")
-    return StandardResponse.ok(
-        data={"status": "healthy", "environment": settings.APP_ENV}
-    ).model_dump()
+def health_check():
+    """The process is up. Used by the host to decide on restarts, so it does
+    not depend on other services: restarting would not repair those."""
+    return StandardResponse.ok(data={"status": "healthy", "environment": settings.APP_ENV})
 
 
 @router.get("/dependencies", response_model=StandardResponse)
-def health_dependencies(request: Request):
-    """
-    Evaluate required integration settings and return 200 (all configured)
-    or 503 (one or more missing).  Values are never echoed — only presence
-    is checked, so secrets are not leaked.
-    """
-    request_id = getattr(request.state, "request_id", "")
-
-    dependency_status: Dict[str, str] = {}
-    missing: list[str] = []
-
-    for label, attr in _REQUIRED_SETTINGS.items():
-        value = getattr(settings, attr, None)
-        if value and str(value).strip():
-            dependency_status[label] = "configured"
-        else:
-            dependency_status[label] = "missing"
-            missing.append(label)
-
-    all_healthy = len(missing) == 0
-
-    if all_healthy:
-        return StandardResponse.ok(
-            data={"status": "healthy", "dependencies": dependency_status}
-        ).model_dump()
-
-    # Return 503 so readiness/liveness probes fail appropriately.
-    body = StandardResponse.error_response(
-        code="DEPENDENCY_MISSING",
-        message=f"Required dependencies not configured: {', '.join(missing)}",
-        request_id=request_id,
-        details={"dependencies": dependency_status},
-    )
-    return JSONResponse(status_code=503, content=body.model_dump())
+def health_dependencies(request: Request, db: Session = Depends(get_db)):
+    """200 when the database answers, otherwise 503. The other services are
+    not called: they are metered, and their settings are checked at startup."""
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception as exc:
+        logger.warning("Database health check failed: %s", type(exc).__name__)
+        body = StandardResponse.error_response(
+            code="DEPENDENCY_UNAVAILABLE",
+            message="The database is not reachable.",
+            request_id=getattr(request.state, "request_id", ""),
+            details={"dependencies": {"database": "unreachable"}},
+        )
+        return JSONResponse(status_code=503, content=body.model_dump())
+    return StandardResponse.ok(data={"status": "healthy", "dependencies": {"database": "reachable"}})

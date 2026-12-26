@@ -1,0 +1,9 @@
+# Only what the server needs. Secrets come from the host's environment and must
+# never end up in an image.
+*
+!app
+!migrations
+!alembic.ini
+!requirements.txt
+**/__pycache__
+**/.DS_Store

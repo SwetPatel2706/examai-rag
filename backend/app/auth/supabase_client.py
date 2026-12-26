@@ -67,12 +67,25 @@ class SupabaseAuthClient:
             "Authorization": f"Bearer {token}"
         }
         response = await self.client.get(url, headers=headers)
+        if response.status_code == 429:
+            raise SupabaseRateLimitError("Authentication provider rate limit exceeded")
+        if response.status_code >= 500:
+            # A provider outage says nothing about the token: reporting it as
+            # "expired" would log every active user out.
+            raise SupabaseUpstreamError(
+                f"Authentication provider returned HTTP {response.status_code}"
+            )
         if response.status_code != 200:
             raise ValueError("Invalid or expired session token")
         return response.json()
 
     async def admin_create_user(self, email: str, password: str) -> Dict[str, Any]:
-        """Create a user with the service role key (for seeding)."""
+        """Create a user with the service role key (seeding + admin panel).
+
+        If the email already has an auth account, that account is returned with
+        ``already_existed`` set so callers never treat it as one they created
+        (e.g. by deleting it during cleanup).
+        """
         url = f"{self.auth_url}/admin/users"
         headers = {
             "apikey": self.service_key,
@@ -91,14 +104,41 @@ class SupabaseAuthClient:
                 error_info = response.json()
             except Exception:
                 error_info = {}
+            if not isinstance(error_info, dict):
+                error_info = {}
             msg = error_info.get("msg") or error_info.get("error", "Failed to create user")
-            if isinstance(msg, str) and ("already registered" in msg.lower() or "already exists" in msg.lower()):
+            if self._is_duplicate_email_error(error_info, msg):
                 # Attempt to look up the user by email
                 user = await self._admin_get_user_by_email(email)
                 if user:
-                    return user
+                    return {**user, "already_existed": True}
             raise ValueError(msg)
         return response.json()
+
+    @staticmethod
+    def _is_duplicate_email_error(error_info: Dict[str, Any], msg: Any) -> bool:
+        """GoTrue reports duplicates through ``error_code`` on current versions
+        and only through the message wording on older ones."""
+        if error_info.get("error_code") in ("email_exists", "user_already_exists"):
+            return True
+        text = msg.lower() if isinstance(msg, str) else ""
+        return "already" in text and ("registered" in text or "exists" in text)
+
+    async def admin_set_password(self, user_id: str, password: str) -> None:
+        """Set a user's password with the service role key."""
+        url = f"{self.auth_url}/admin/users/{user_id}"
+        headers = {
+            "apikey": self.service_key,
+            "Authorization": f"Bearer {self.service_key}",
+            "Content-Type": "application/json",
+        }
+        response = await self.client.put(
+            url, headers=headers, json={"password": password, "email_confirm": True}
+        )
+        if response.status_code != 200:
+            raise SupabaseUpstreamError(
+                f"Authentication provider returned HTTP {response.status_code}"
+            )
 
     async def admin_delete_user(self, user_id: str) -> None:
         """Delete a user with the service role key (for admin user removal)."""
@@ -192,7 +232,7 @@ class SupabaseAuthClient:
         except httpx.HTTPError:
             raise
         if response.status_code != 200:
-            if response.status_code == 400:
+            if response.status_code in (400, 401, 403):
                 try:
                     error_detail = response.json().get("error_description", "Invalid or expired refresh token")
                 except Exception:
@@ -231,6 +271,19 @@ class SupabaseAuthClient:
             "apikey": self.anon_key,
             "Authorization": f"Bearer {token}"
         }
-        await self.client.post(url, headers=headers)
+        response = await self.client.post(url, headers=headers)
+        # 401/403/404 mean the session is already gone, which is the goal.
+        if response.status_code >= 500 or response.status_code == 429:
+            raise SupabaseUpstreamError(
+                f"Authentication provider returned HTTP {response.status_code}"
+            )
+
+    async def aclose(self) -> None:
+        """Release the connection pool (called on application shutdown)."""
+        await self.client.aclose()
+        # A fresh client opens no sockets until used, and keeps the module
+        # singleton usable if the app is started again in the same process.
+        self.client = httpx.AsyncClient()
+
 
 supabase_auth = SupabaseAuthClient()

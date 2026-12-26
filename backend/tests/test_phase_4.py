@@ -47,7 +47,7 @@ def ctx():
     app.dependency_overrides.pop(get_current_user, None)
 
 
-from conftest import make_quiz, make_subject, make_user, mock_auth, question_payload, quiz_payload
+from conftest import make_quiz, make_subject, make_user, mock_auth, question_payload, quiz_payload, start_quiz
 
 # ── Seed helpers ──────────────────────────────────────────────────────────────
 
@@ -244,6 +244,7 @@ def test_student_detail_never_leaks_correct_option(ctx):
     users = seed_subject(db)
     published = make_quiz(db, users["subject"], users["teacher"], status="published")
     mock_auth(users["student"])
+    start_quiz(client, published)
 
     res = client.get(f"/api/quizzes/{published.id}")
     assert res.status_code == 200
@@ -286,6 +287,7 @@ def _published_quiz(ctx):
 def test_student_submits_attempt_and_gets_server_computed_score(ctx):
     client, db, sf, users, published = _published_quiz(ctx)
     mock_auth(users["student"])
+    start_quiz(client, published)
 
     res = client.post(
         "/api/quiz-attempts",
@@ -305,6 +307,7 @@ def test_student_submits_attempt_and_gets_server_computed_score(ctx):
 def test_client_supplied_score_is_ignored(ctx):
     client, db, sf, users, published = _published_quiz(ctx)
     mock_auth(users["student"])
+    start_quiz(client, published)
 
     res = client.post(
         "/api/quiz-attempts",
@@ -317,6 +320,7 @@ def test_client_supplied_score_is_ignored(ctx):
 def test_duplicate_submission_returns_existing_attempt(ctx):
     client, db, sf, users, published = _published_quiz(ctx)
     mock_auth(users["student"])
+    start_quiz(client, published)
     payload = {"quiz_id": str(published.id), "answers": {str(published.questions[0].id): "4"}}
 
     first = client.post("/api/quiz-attempts", json=payload).json()["data"]
@@ -333,6 +337,7 @@ def test_client_retry_after_simulated_timeout_is_idempotent(ctx):
     attempt (200, not 409, not a duplicate row)."""
     client, db, sf, users, published = _published_quiz(ctx)
     mock_auth(users["student"])
+    start_quiz(client, published)
     payload = {"quiz_id": str(published.id), "answers": {str(published.questions[0].id): "3"}}
 
     first = client.post("/api/quiz-attempts", json=payload)
@@ -346,6 +351,7 @@ def test_client_retry_after_simulated_timeout_is_idempotent(ctx):
 def test_score_recalculation_when_endpoint_called_twice(ctx):
     client, db, sf, users, published = _published_quiz(ctx)
     mock_auth(users["student"])
+    start_quiz(client, published)
     payload = {"quiz_id": str(published.id), "answers": {str(published.questions[0].id): "5"}}
 
     first = client.post("/api/quiz-attempts", json=payload).json()["data"]
@@ -359,6 +365,7 @@ def test_score_recalculation_when_endpoint_called_twice(ctx):
 def test_attempt_rejects_invalid_answers(ctx):
     client, db, sf, users, published = _published_quiz(ctx)
     mock_auth(users["student"])
+    start_quiz(client, published)
 
     bogus_question = uuid.uuid4()
     res = client.post(
@@ -391,6 +398,7 @@ def test_student_cannot_submit_to_draft_or_unenrolled_quiz(ctx):
 def test_student_can_only_read_own_attempt(ctx):
     client, db, sf, users, published = _published_quiz(ctx)
     mock_auth(users["student"])
+    start_quiz(client, published)
     attempt = client.post(
         "/api/quiz-attempts",
         json={"quiz_id": str(published.id), "answers": {str(published.questions[0].id): "4"}},
@@ -408,12 +416,14 @@ def test_student_can_only_read_own_attempt(ctx):
 def test_student_lists_own_attempts_newest_first(ctx):
     client, db, sf, users, published = _published_quiz(ctx)
     mock_auth(users["student"])
+    start_quiz(client, published)
     first = client.post(
         "/api/quiz-attempts",
         json={"quiz_id": str(published.id), "answers": {str(published.questions[0].id): "3"}},
     ).json()["data"]
 
     second_quiz = make_quiz(db, users["subject"], users["teacher"], status="published", topic="Vectors")
+    start_quiz(client, second_quiz)
     second = client.post(
         "/api/quiz-attempts",
         json={"quiz_id": str(second_quiz.id), "answers": {str(second_quiz.questions[0].id): "4"}},
@@ -441,6 +451,7 @@ def test_student_lists_own_attempts_newest_first(ctx):
 def test_student_lists_own_attempts_filtered_by_quiz(ctx):
     client, db, sf, users, published = _published_quiz(ctx)
     mock_auth(users["student"])
+    start_quiz(client, published)
     client.post(
         "/api/quiz-attempts",
         json={"quiz_id": str(published.id), "answers": {str(published.questions[0].id): "4"}},
@@ -483,6 +494,7 @@ def test_weak_topics_only_from_tagged_questions(ctx):
     db.commit()
 
     mock_auth(users["student"])
+    start_quiz(client, quiz)
     answers = {str(q.id): ("B" if q.topic_tag == "Vectors" else "D" if q.topic_tag is None else "E") for q in quiz.questions}
     res = client.post("/api/quiz-attempts", json={"quiz_id": str(quiz.id), "answers": answers})
     data = res.json()["data"]
@@ -507,6 +519,7 @@ def test_unique_constraint_blocks_duplicate_attempt_at_db_level(ctx):
 def test_edits_and_deletes_rejected_after_first_attempt(ctx):
     client, db, sf, users, published = _published_quiz(ctx)
     mock_auth(users["student"])
+    start_quiz(client, published)
     client.post(
         "/api/quiz-attempts",
         json={"quiz_id": str(published.id), "answers": {str(published.questions[0].id): "4"}},
@@ -534,7 +547,7 @@ class FakeRetriever:
     def __init__(self, chunks):
         self.chunks = chunks
 
-    def retrieve_for(self, question, db, user, subject_id, material_ids):
+    def retrieve_for_generation(self, topic, db, user, subject_id, material_ids):
         return self.chunks
 
 

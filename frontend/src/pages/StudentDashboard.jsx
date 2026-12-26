@@ -79,20 +79,12 @@ export default function StudentDashboard() {
   return (
     <AppLayout role="student">
       {/* Welcome header */}
-      <header className="flex justify-between items-center mb-sp-xl">
+      <header className="mb-sp-xl">
         <div>
           <h1 className="font-headline-lg text-headline-lg text-on-background">Welcome back</h1>
           <p className="font-body-md text-body-md text-secondary mt-1">
-            Your academic progress is looking strong this week.
+            Here is where your subjects and quizzes stand.
           </p>
-        </div>
-        <div className="flex items-center gap-4">
-          <button className="w-10 h-10 flex items-center justify-center rounded-full bg-white ambient-shadow hover:bg-surface-container transition-colors">
-            <span className="material-symbols-outlined text-on-surface-variant">notifications</span>
-          </button>
-          <button className="w-10 h-10 flex items-center justify-center rounded-full bg-white ambient-shadow hover:bg-surface-container transition-colors">
-            <span className="material-symbols-outlined text-on-surface-variant">settings</span>
-          </button>
         </div>
       </header>
 
@@ -109,7 +101,7 @@ export default function StudentDashboard() {
               onClick={() => navigateWithIntent(navigate, '/student/chat')}
               className="h-12 px-8 bg-white text-primary font-label-md text-label-md rounded-full flex items-center gap-2 hover:scale-95 transition-all duration-150 shadow-lg shadow-black/10"
             >
-              <span className="material-symbols-outlined text-[20px]" style={{ fontVariationSettings: "'FILL' 1" }}>chat_bubble</span>
+              <span aria-hidden="true" className="material-symbols-outlined text-[20px]" style={{ fontVariationSettings: "'FILL' 1" }}>chat_bubble</span>
               Ask ExamAI a Question
             </button>
           </div>
@@ -128,14 +120,7 @@ export default function StudentDashboard() {
 
       {/* Enrolled Subjects */}
       <section>
-        <SectionHeader
-          title="Enrolled Subjects"
-          action={
-            <button className="text-primary font-label-md text-label-md flex items-center gap-1 hover:underline">
-              View All <span className="material-symbols-outlined text-[18px]">arrow_forward</span>
-            </button>
-          }
-        />
+        <SectionHeader title="Enrolled Subjects" />
         {subjectList.length === 0 ? (
           <EmptyState
             icon="school"
@@ -156,7 +141,7 @@ export default function StudentDashboard() {
                 >
                   {/* Color banner instead of external image */}
                   <div className="h-24 w-full bg-gradient-to-br from-primary-fixed to-secondary-container flex items-center justify-center">
-                    <span className="material-symbols-outlined text-primary text-[40px]">menu_book</span>
+                    <span aria-hidden="true" className="material-symbols-outlined text-primary text-[40px]">menu_book</span>
                   </div>
                   <div className="p-sp-md">
                     <h3 className="font-headline-md text-[18px] text-on-background mb-1">{subject.name}</h3>

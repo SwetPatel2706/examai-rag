@@ -5,23 +5,12 @@ These tests use the in-process TestClient so they do not require a running
 server or real external services.  They cover:
   - Module/config imports
   - GET /health  →  200, success=True
-  - GET /health/dependencies  →  200 or 503, correct envelope shape
+  - GET /health/dependencies  →  200 when the database answers, else 503
 """
-import os
 import pytest
 
-# Ensure a test environment so Settings validation doesn't fail on missing
-# production-only fields.  Set minimal required env vars before importing app.
-os.environ["APP_ENV"] = "test"
-os.environ["SUPABASE_URL"] = "http://localhost:54321"
-os.environ["SUPABASE_ANON_KEY"] = "test-anon-key"
-os.environ["SUPABASE_SERVICE_ROLE_KEY"] = "test-service-role-key"
-os.environ["DATABASE_URL"] = "postgresql://test:test@localhost/test"
-os.environ["SUPABASE_STORAGE_BUCKET"] = "test-bucket"
-os.environ["QDRANT_URL"] = "http://localhost:6333"
-os.environ["QDRANT_API_KEY"] = "test-api-key"
-os.environ["GEMINI_API_KEY"] = "test-gemini-key"
-os.environ["CORS_ORIGINS"] = "http://localhost:5173"
+from app.db.session import get_db
+from app.main import app
 
 
 # ── Import smoke tests ────────────────────────────────────────────────────────
@@ -71,27 +60,26 @@ class TestHealthEndpoint:
 
 
 class TestHealthDependenciesEndpoint:
-    def test_returns_2xx_or_503(self, client):
+    def test_reports_an_unreachable_database(self, client):
+        class DeadSession:
+            def execute(self, *_):
+                raise ConnectionError("db.internal refused")
+
+        app.dependency_overrides[get_db] = lambda: DeadSession()
+        try:
+            r = client.get("/health/dependencies")
+        finally:
+            app.dependency_overrides.pop(get_db)
+        assert r.status_code == 503
+        error = r.json()["error"]
+        assert error["code"] == "DEPENDENCY_UNAVAILABLE"
+        assert error["request_id"] == r.headers["x-request-id"]
+        assert "internal" not in r.text
+
+    def test_reports_a_reachable_database(self, ctx):
+        client, _ = ctx
         r = client.get("/health/dependencies")
-        assert r.status_code in (200, 503)
-
-    def test_has_dependencies_field(self, client):
-        body = client.get("/health/dependencies").json()
-        # 200 path: data.dependencies; 503 path: error.details.dependencies
-        if body["success"]:
-            assert "dependencies" in body["data"]
-        else:
-            assert body["error"] is not None
-            assert body["error"]["code"] == "DEPENDENCY_MISSING"
-
-    def test_envelope_contract(self, client):
-        body = client.get("/health/dependencies").json()
-        if body["success"]:
-            assert body["error"] is None
-        else:
-            assert body["error"] is not None
-            # request_id must be present (may be empty string for early failures)
-            assert "request_id" in body["error"]
+        assert (r.status_code, r.json()["data"]["status"]) == (200, "healthy")
 
     def test_has_request_id_header(self, client):
         r = client.get("/health/dependencies")

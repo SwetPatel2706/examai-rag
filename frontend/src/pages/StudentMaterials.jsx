@@ -56,6 +56,7 @@ export default function StudentMaterials() {
     {
       key: ['students', 'me', 'materials', courseFilter === 'All' ? 'all' : courseFilter, debouncedSearch.trim()],
       staleMs: 60_000,
+      keepPreviousData: true,
     }
   );
 
@@ -78,15 +79,17 @@ export default function StudentMaterials() {
     [subjects]
   );
 
+  // Teachers of the chosen course, or of every enrolled course for "All".
   const teachers = useMemo(() => {
     const seen = new Map();
     for (const s of subjects) {
+      if (courseFilter !== 'All' && s.subjectId !== courseFilter) continue;
       for (const t of s.teachers || []) {
         if (!seen.has(t.id)) seen.set(t.id, { id: t.id, name: t.name });
       }
     }
     return [...seen.values()];
-  }, [subjects]);
+  }, [subjects, courseFilter]);
 
   const recentMaterials = statsApi.data?.recentMaterials || [];
 
@@ -108,7 +111,6 @@ export default function StudentMaterials() {
     name: mat.name,
     course: subjectNameById.get(mat.subjectId) || 'Unknown',
     dateAdded: formatDate(mat.uploadedAt, { withYear: true }),
-    size: '—',
     owner: mat.teacherName || 'Unknown',
     ownerId: mat.teacherId,
     type: mat.fileType,
@@ -126,6 +128,12 @@ export default function StudentMaterials() {
 
   function handleCourseChange(course) {
     setCourseFilter(course);
+    // Drop teachers who don't teach the new course: their checkbox is gone,
+    // so a leftover selection would filter invisibly.
+    if (course !== 'All') {
+      const teacherIds = new Set((subjects.find((s) => s.subjectId === course)?.teachers || []).map((t) => t.id));
+      setSelectedTeachers((prev) => new Set([...prev].filter((id) => teacherIds.has(id))));
+    }
     setPage(1);
   }
 
@@ -155,14 +163,10 @@ export default function StudentMaterials() {
     );
   }
 
-  const pageError = subjectsApi.error || materialsApi.error;
-  if (pageError) {
+  if (subjectsApi.error) {
     return (
       <AppLayout role="student">
-        <ErrorState
-          message={pageError.message}
-          onRetry={() => (subjectsApi.error ? subjectsApi.reload() : materialsApi.reload())}
-        />
+        <ErrorState message={subjectsApi.error.message} onRetry={subjectsApi.reload} />
       </AppLayout>
     );
   }
@@ -175,7 +179,7 @@ export default function StudentMaterials() {
         onSearchChange={handleSearchChange}
       />
 
-      <div className="-m-margin-desktop mt-0 pt-20 px-sp-lg pb-sp-xl">
+      <div className="-mx-margin-mobile -mb-margin-mobile lg:-m-margin-desktop lg:mt-0 lg:pt-20 px-sp-md lg:px-sp-lg pb-sp-xl">
         {downloadError && <div role="alert" className="mb-sp-md p-sp-md bg-error-container text-error rounded-2xl">{downloadError}</div>}
         <PageHeader
           title="Resources"
@@ -238,7 +242,9 @@ export default function StudentMaterials() {
             <ViewToggle view={view} onChange={setView} />
           </div>
 
-          {totalCount === 0 ? (
+          {materialsApi.error ? (
+            <ErrorState message={materialsApi.error.message} onRetry={materialsApi.reload} />
+          ) : totalCount === 0 ? (
             <EmptyState
               icon="folder_off"
               title="No materials found"

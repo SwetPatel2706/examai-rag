@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import get_current_user, require_student, require_teacher
+from app.auth.rate_limits import limit_teacher_generation
 from app.db.session import get_db
 from app.models.quiz import Quiz
 from app.models.user import User
@@ -13,8 +14,10 @@ from app.schemas.quiz import (
     QuizCreateRequest,
     QuizGenerateRequest,
     QuizGenerateResponse,
+    QuizProgressRequest,
     QuizQuestionOut,
     QuizQuestionStudentOut,
+    QuizSessionOut,
     QuizStudentDetailOut,
     QuizSummaryOut,
     QuizTeacherDetailOut,
@@ -36,6 +39,7 @@ from app.services.quiz.manual_service import (
     publish_quiz,
     update_draft,
 )
+from app.services.quiz.session_service import has_opened, save_progress, seconds_left, start_quiz
 
 router = APIRouter(prefix="/api", tags=["Quizzes"])
 
@@ -68,28 +72,32 @@ def _teacher_detail_out(quiz: Quiz) -> QuizTeacherDetailOut:
     )
 
 
-def _student_detail_out(quiz: Quiz) -> QuizStudentDetailOut:
+def _student_fields(quiz: Quiz, *, started: bool) -> dict:
     """Student-facing detail. Uses QuizQuestionStudentOut exclusively so
     `correct_option` is never serialised."""
-    return QuizStudentDetailOut(
+    return {
         **_base_fields(quiz),
-        questions=[QuizQuestionStudentOut.model_validate(q) for q in quiz.questions],
-    )
+        "question_count": len(quiz.questions),
+        "started": started,
+        "questions": [QuizQuestionStudentOut.model_validate(q) for q in quiz.questions] if started else [],
+    }
 
 
 # ── Quiz list / detail (role-aware) ───────────────────────────────────────────
 
 @router.get("/quizzes", response_model=StandardResponse)
 def list_quizzes(
+    subject_id: UUID | None = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Teacher: all quizzes (draft + published) in subjects they teach.
-    Student: published quizzes only, in enrolled subjects."""
+    Student: published quizzes only, in enrolled subjects.
+    `subject_id` narrows the list to one subject the user belongs to."""
     if current_user.role == "teacher":
-        quizzes = list_teacher_quizzes(db, current_user)
+        quizzes = list_teacher_quizzes(db, current_user, subject_id)
     elif current_user.role == "student":
-        quizzes = list_student_quizzes(db, current_user)
+        quizzes = list_student_quizzes(db, current_user, subject_id)
     else:
         raise HTTPException(status_code=403, detail="Unknown role")
     return StandardResponse.ok(data=[_summary_out(q).model_dump(mode="json") for q in quizzes])
@@ -101,13 +109,14 @@ def get_quiz(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Teacher detail includes correct_option; student detail never does."""
+    """Teacher detail includes correct_option; student detail never does, and
+    has no questions until the student starts the quiz."""
     if current_user.role == "teacher":
         quiz = get_teacher_quiz(db, current_user, quiz_id)
         data = _teacher_detail_out(quiz)
     elif current_user.role == "student":
         quiz = get_student_quiz(db, current_user, quiz_id)
-        data = _student_detail_out(quiz)
+        data = QuizStudentDetailOut(**_student_fields(quiz, started=has_opened(db, current_user, quiz_id)))
     else:
         raise HTTPException(status_code=403, detail="Unknown role")
     return StandardResponse.ok(data=data.model_dump(mode="json"))
@@ -159,7 +168,7 @@ def publish_quiz_route(
 @router.post("/quiz/generate", response_model=StandardResponse)
 def generate_quiz_draft(
     request: QuizGenerateRequest,
-    current_user: User = Depends(require_teacher),
+    current_user: User = Depends(limit_teacher_generation),
     db: Session = Depends(get_db),
 ):
     """Generate a draft question set from ready materials for review. Nothing
@@ -171,6 +180,35 @@ def generate_quiz_draft(
 
 # ── Student attempts ──────────────────────────────────────────────────────────
 
+@router.post("/quizzes/{quiz_id}/start", response_model=StandardResponse)
+def start_quiz_route(
+    quiz_id: UUID,
+    current_user: User = Depends(require_student),
+    db: Session = Depends(get_db),
+):
+    """Start the clock and return the questions. Idempotent: calling it again
+    resumes the same session with the saved answers and the time left."""
+    quiz, session = start_quiz(db, current_user, quiz_id)
+    data = QuizSessionOut(
+        **_student_fields(quiz, started=True),
+        answers=session.answers or {},
+        seconds_left=seconds_left(quiz, session),
+    )
+    return StandardResponse.ok(data=data.model_dump(mode="json"))
+
+
+@router.patch("/quizzes/{quiz_id}/session", response_model=StandardResponse)
+def save_progress_route(
+    quiz_id: UUID,
+    request: QuizProgressRequest,
+    current_user: User = Depends(require_student),
+    db: Session = Depends(get_db),
+):
+    """Autosave: replaces the saved answers of a running session."""
+    save_progress(db, current_user, quiz_id, {str(q): option for q, option in request.answers.items()})
+    return StandardResponse.ok(data={"saved": True})
+
+
 @router.post("/quiz-attempts", response_model=StandardResponse)
 def create_attempt(
     request: QuizAttemptCreateRequest,
@@ -178,7 +216,8 @@ def create_attempt(
     db: Session = Depends(get_db),
 ):
     """Submit answers. Idempotent: retries return the existing attempt (200)
-    with the same result rather than creating a duplicate row."""
+    with the same result rather than creating a duplicate row. After the time
+    limit, the answers saved in time are graded instead of the submitted ones."""
     attempt = submit_attempt(
         db,
         current_user,

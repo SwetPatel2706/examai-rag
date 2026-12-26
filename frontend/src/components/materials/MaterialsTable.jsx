@@ -9,7 +9,7 @@ function OwnerCell({ owner, avatarUrl }) {
       {avatarUrl ? (
         <img src={avatarUrl} alt={owner} className="w-5 h-5 rounded-full object-cover" />
       ) : (
-        <span className="material-symbols-outlined text-[20px] text-on-surface-variant">
+        <span aria-hidden="true" className="material-symbols-outlined text-[20px] text-on-surface-variant">
           account_circle
         </span>
       )}
@@ -35,9 +35,6 @@ function MaterialRow({ material, onDownload, onMore }) {
       <td className="px-sp-md py-2 text-label-md font-label-md text-on-surface-variant">
         {material.dateAdded}
       </td>
-      <td className="px-sp-md py-2 text-label-md font-label-md text-on-surface-variant">
-        {material.size}
-      </td>
       <td className="px-sp-md py-2">
         <OwnerCell owner={material.owner} avatarUrl={material.ownerAvatarUrl} />
       </td>
@@ -51,7 +48,7 @@ function MaterialRow({ material, onDownload, onMore }) {
                 className="p-1.5 hover:bg-surface-container rounded text-on-surface-variant"
                 aria-label={`Download ${material.name}`}
               >
-                <span className="material-symbols-outlined text-[18px]">download</span>
+                <span aria-hidden="true" className="material-symbols-outlined text-[18px]">download</span>
               </button>
             )}
             {onMore && (
@@ -61,7 +58,7 @@ function MaterialRow({ material, onDownload, onMore }) {
                 className="p-1.5 hover:bg-surface-container rounded text-on-surface-variant"
                 aria-label={`More actions for ${material.name}`}
               >
-                <span className="material-symbols-outlined text-[18px]">more_vert</span>
+                <span aria-hidden="true" className="material-symbols-outlined text-[18px]">more_vert</span>
               </button>
             )}
           </div>
@@ -71,7 +68,7 @@ function MaterialRow({ material, onDownload, onMore }) {
   );
 }
 
-const TABLE_HEADERS = ['Name', 'Course', 'Date Added', 'Size', 'Owner', ''];
+const TABLE_HEADERS = ['Name', 'Course', 'Date Added', 'Owner', ''];
 
 /**
  * Dense materials table with optional pagination footer.

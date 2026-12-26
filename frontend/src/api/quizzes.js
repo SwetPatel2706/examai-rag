@@ -34,9 +34,7 @@ export async function listQuizzes(subjectId) {
   return (data || []).map(mapQuizSummary);
 }
 
-/** GET /api/quizzes/:id — role-aware; student variant never leaks correct answers. */
-export async function getQuiz(id) {
-  const data = await request(`/api/quizzes/${id}`);
+function mapQuizDetail(data) {
   return {
     id: data.id,
     subjectId: data.subject_id,
@@ -46,6 +44,8 @@ export async function getQuiz(id) {
     source: data.source,
     status: data.status,
     timeLimitSeconds: data.time_limit_seconds ?? null,
+    questionCount: data.question_count ?? data.questions?.length ?? 0,
+    started: data.started ?? false,
     createdAt: data.created_at,
     questions: (data.questions || []).map((q) => ({
       id: q.id,
@@ -56,6 +56,14 @@ export async function getQuiz(id) {
       difficulty: q.difficulty ?? null,
     })),
   };
+}
+
+/**
+ * GET /api/quizzes/:id — role-aware. A student gets no correct answers, and no
+ * questions until they have started the quiz.
+ */
+export async function getQuiz(id) {
+  return mapQuizDetail(await request(`/api/quizzes/${id}`));
 }
 
 // ── Teacher authoring ──────────────────────────────────────────────────────
@@ -168,6 +176,22 @@ function mapAttempt(a) {
 }
 
 /**
+ * POST /api/quizzes/:id/start — starts the clock, or resumes a running
+ * session. `answers` maps questionId → option text; `secondsLeft` is null for
+ * an untimed quiz.
+ */
+export async function startQuiz(id) {
+  const data = await request(`/api/quizzes/${id}/start`, { method: 'POST' });
+  invalidate(['quizzes', 'detail', id]);
+  return { ...mapQuizDetail(data), answers: data.answers || {}, secondsLeft: data.seconds_left ?? null };
+}
+
+/** PATCH /api/quizzes/:id/session — autosave the answers so far. */
+export async function saveQuizProgress(id, answers) {
+  return request(`/api/quizzes/${id}/session`, { method: 'PATCH', body: { answers } });
+}
+
+/**
  * POST /api/quiz-attempts — submit answers.
  * `answers` maps questionId → option TEXT (the backend grades option strings).
  * Idempotent: resubmitting returns the existing attempt.
@@ -208,4 +232,10 @@ export async function listMyAttempts({ quizId, page = 1, size = 100 } = {}) {
     pages: data.pages ?? 0,
     size: data.size ?? 0,
   };
+}
+
+/** The student's newest attempt at one quiz, or null when not taken yet. */
+export async function getLatestAttempt(quizId) {
+  const { items } = await listMyAttempts({ quizId });
+  return [...items].sort((a, b) => new Date(b.submittedAt || 0) - new Date(a.submittedAt || 0))[0] ?? null;
 }

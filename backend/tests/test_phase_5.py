@@ -43,7 +43,7 @@ def ctx():
     app.dependency_overrides.pop(get_current_user, None)
 
 
-from conftest import make_attempt, make_material, make_quiz, make_subject, make_user, mock_auth
+from conftest import make_attempt, make_material, make_quiz, make_subject, make_user, mock_auth, start_quiz
 
 # ── Seed helpers ──────────────────────────────────────────────────────────────
 
@@ -126,8 +126,10 @@ def test_per_quiz_analytics_hand_computed_totals(ctx):
     mock_auth(users["teacher"])
 
     mock_auth(users["s1"])
+    start_quiz(client, quiz)
     client.post("/api/quiz-attempts", json={"quiz_id": str(quiz.id), "answers": {str(quiz.questions[0].id): "4"}})  # s1 -> 100
     mock_auth(users["s2"])
+    start_quiz(client, quiz)
     client.post("/api/quiz-attempts", json={"quiz_id": str(quiz.id), "answers": {str(quiz.questions[0].id): "5"}})  # s2 -> 0
 
     mock_auth(users["teacher"])
@@ -155,6 +157,7 @@ def test_weak_topics_flagged_below_threshold(ctx):
     users = seed_physics(db)
     quiz = make_quiz(db, users["subject"], users["teacher"])
     mock_auth(users["s1"])
+    start_quiz(client, quiz)
     client.post("/api/quiz-attempts", json={"quiz_id": str(quiz.id), "answers": {str(quiz.questions[0].id): "5"}})
 
     mock_auth(users["teacher"])
@@ -341,6 +344,7 @@ def test_student_stats_weak_topic_count(ctx):
     users = seed_physics(db)
     quiz = make_quiz(db, users["subject"], users["teacher"])
     mock_auth(users["s1"])
+    start_quiz(client, quiz)
     client.post("/api/quiz-attempts", json={"quiz_id": str(quiz.id), "answers": {str(quiz.questions[0].id): "5"}})
 
     data = client.get("/api/students/me/stats").json()["data"]

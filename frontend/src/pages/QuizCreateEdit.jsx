@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import AppLayout from '@/components/layout/AppLayout';
+import QuestionEditor from '@/components/quiz/QuestionEditor';
 import { EmptyState, ErrorState } from '@/components/ui/states';
 import { QuizCreateEditSkeleton } from '@/components/ui/skeletons';
 import { cn } from '@/lib/utils';
@@ -17,68 +18,19 @@ import {
   generateQuiz,
 } from '@/api/quizzes';
 import { listMaterials } from '@/api/materials';
+import useAuthStore from '@/store/authStore';
+import { prepareQuestions } from '@/lib/quizDraft';
+
+const MAX_TIME_LIMIT_MINUTES = 180;
 
 const BLANK_QUESTION = () => ({
   id: `q-${Date.now()}-${Math.random()}`,
   stem: '',
   options: ['', '', '', ''],
   correct: 0,
+  topicTag: '',
+  difficulty: 'medium',
 });
-
-function QuestionEditor({ question, index, onChange, onDelete }) {
-  return (
-    <div className="bg-white rounded-2xl border border-outline-variant p-sp-md space-y-3">
-      <div className="flex items-center justify-between">
-        <span className="font-label-sm text-label-sm text-secondary uppercase tracking-wider">Question {index + 1}</span>
-        <button
-          onClick={onDelete}
-          className="p-sp-xs rounded-lg hover:bg-error-container text-outline hover:text-error transition-colors"
-        >
-          <span className="material-symbols-outlined text-[18px]">delete</span>
-        </button>
-      </div>
-
-      {/* Question stem */}
-      <textarea
-        className="w-full resize-none border border-outline-variant rounded-xl px-3 py-2 font-body-md text-body-md outline-none focus:border-primary transition-colors min-h-[60px]"
-        placeholder="Enter question…"
-        value={question.stem}
-        onChange={(e) => onChange({ ...question, stem: e.target.value })}
-        rows={2}
-      />
-
-      {/* Options */}
-      <div className="space-y-2">
-        {question.options.map((opt, oi) => (
-          <div key={oi} className="flex items-center gap-2">
-            <button
-              onClick={() => onChange({ ...question, correct: oi })}
-              className={cn(
-                'w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 transition-all',
-                question.correct === oi ? 'border-primary bg-primary' : 'border-outline-variant hover:border-primary/60'
-              )}
-            >
-              {question.correct === oi && (
-                <span className="material-symbols-outlined text-on-primary text-[12px]">check</span>
-              )}
-            </button>
-            <input
-              type="text"
-              className="flex-1 border border-outline-variant rounded-lg px-3 py-1.5 font-label-md text-label-md outline-none focus:border-primary transition-colors"
-              placeholder={`Option ${String.fromCharCode(65 + oi)}`}
-              value={opt}
-              onChange={(e) => {
-                const opts = [...question.options];
-                opts[oi] = e.target.value;
-                onChange({ ...question, options: opts });
-              }}
-            />
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
 
 const STATUS_BADGE = {
   draft: { label: 'Draft', cls: 'bg-surface-container-high text-on-surface-variant' },
@@ -86,10 +38,13 @@ const STATUS_BADGE = {
 };
 
 export default function QuizCreateEdit() {
+  const user = useAuthStore((s) => s.user);
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [mode, setMode] = useState('manual'); // 'manual' | 'ai'
   const [title, setTitle] = useState('');
+  const [timeLimit, setTimeLimit] = useState(''); // minutes; blank = untimed
+  const [source, setSource] = useState('manual');
   const [subjectId, setSubjectId] = useState('');
   const [questions, setQuestions] = useState(() => [BLANK_QUESTION()]);
   const [selectedMats, setSelectedMats] = useState(new Set());
@@ -122,6 +77,8 @@ export default function QuizCreateEdit() {
     setEditingId(null);
     setMode('manual');
     setTitle('');
+    setTimeLimit('');
+    setSource('manual');
     setSubjectId(subjectsApi.data?.[0]?.subjectId ?? '');
     setQuestions([BLANK_QUESTION()]);
     setSelectedMats(new Set());
@@ -136,6 +93,7 @@ export default function QuizCreateEdit() {
       setEditingId(quizId);
       setMode('manual');
       setTitle(quiz.topic);
+      setTimeLimit(quiz.timeLimitSeconds ? String(quiz.timeLimitSeconds / 60) : '');
       setSubjectId(quiz.subjectId);
       setQuestions(
         quiz.questions.map((q) => ({
@@ -143,6 +101,8 @@ export default function QuizCreateEdit() {
           stem: q.stem,
           options: [...q.options],
           correct: q.options.indexOf(q.correct),
+          topicTag: q.topicTag ?? '',
+          difficulty: q.difficulty ?? 'medium',
         }))
       );
     } catch (err) {
@@ -195,8 +155,11 @@ export default function QuizCreateEdit() {
           stem: d.stem,
           options: [...d.options],
           correct: d.options.indexOf(d.correct),
+          topicTag: d.topicTag ?? '',
+          difficulty: d.difficulty ?? 'medium',
         })),
       ]);
+      setSource('ai_generated');
       setMode('manual');
     } catch (err) {
       setActionError(err);
@@ -214,37 +177,49 @@ export default function QuizCreateEdit() {
   }
 
   async function persist(publishNow) {
-    const cleanQuestions = questions.filter((q) => q.stem.trim());
-    if (!title.trim() || !subjectId || !cleanQuestions.length || cleanQuestions.some((q) => q.correct < 0 || q.correct >= q.options.length || !(q.options[q.correct] || '').trim())) {
-      setActionError({ message: 'Enter a title, choose a subject, add at least one option per question, and choose a valid answer with text for every question.' });
+    const { questions: cleanQuestions, error } = prepareQuestions(questions);
+    const minutes = timeLimit.trim() === '' ? null : Number(timeLimit);
+    const problem = !title.trim() ? 'Enter a quiz title.'
+      : !subjectId ? 'Choose a subject.'
+      : minutes !== null && !(minutes > 0 && minutes <= MAX_TIME_LIMIT_MINUTES)
+        ? `Time limit must be between 1 and ${MAX_TIME_LIMIT_MINUTES} minutes, or blank for no limit.`
+      : error;
+    if (problem) {
+      setActionError({ message: problem });
       return;
     }
+    const timeLimitSeconds = minutes === null ? null : Math.max(1, Math.round(minutes * 60));
     setSaving(true);
     setActionError(null);
     try {
       let id = editingId;
       if (id) {
-        await updateQuiz(id, { topic: title.trim(), questions: cleanQuestions });
+        await updateQuiz(id, { topic: title.trim(), timeLimitSeconds, questions: cleanQuestions });
       } else {
         id = await createQuiz({
           subjectId,
           topic: title.trim(),
-          source: 'manual',
+          source,
+          timeLimitSeconds,
           questions: cleanQuestions,
         });
+        // If publishing fails below, a second try must update this draft
+        // rather than create another copy.
+        setEditingId(id);
       }
       if (publishNow) await publishQuiz(id);
       cancelForm();
       quizzesApi.reload();
     } catch (err) {
       setActionError(err);
+      quizzesApi.reload();
     } finally {
       setSaving(false);
     }
   }
 
   async function handleDelete(quizId) {
-    const ok = window.confirm('Delete this quiz and all its attempts?');
+    const ok = window.confirm('Delete this quiz? A quiz that students have already started cannot be deleted.');
     if (!ok) return;
     try {
       await deleteQuiz(quizId);
@@ -262,7 +237,8 @@ export default function QuizCreateEdit() {
     );
   }
 
-  if (subjectsApi.error || quizzesApi.error) {
+  // A failed refresh keeps the last data, and must not replace an open form.
+  if ((subjectsApi.error && !subjectsApi.data) || (quizzesApi.error && !quizzesApi.data)) {
     return (
       <AppLayout role="teacher">
         <ErrorState
@@ -294,7 +270,7 @@ export default function QuizCreateEdit() {
             onClick={openCreate}
             className="h-10 px-6 bg-primary text-on-primary rounded-full font-label-md text-label-md flex items-center gap-2 hover:scale-95 transition-all duration-150 shadow-md shrink-0"
           >
-            <span className="material-symbols-outlined text-[18px]">add</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[18px]">add</span>
             Create Quiz
           </button>
         )}
@@ -304,7 +280,7 @@ export default function QuizCreateEdit() {
         <div role="alert" className="mb-sp-md p-sp-md bg-error-container text-error rounded-2xl flex items-center justify-between font-label-md">
           <span>{actionError.message}</span>
           <button onClick={() => setActionError(null)} className="hover:opacity-75" aria-label="Dismiss error">
-            <span className="material-symbols-outlined text-[18px]">close</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[18px]">close</span>
           </button>
         </div>
       )}
@@ -320,6 +296,7 @@ export default function QuizCreateEdit() {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-gutter">
             {quizzes.map((quiz) => {
+              const isOwn = quiz.teacherId === user?.id;
               const badge = STATUS_BADGE[quiz.status] ?? STATUS_BADGE.draft;
               const subjectName = subjects.find((s) => s.subjectId === quiz.subjectId)?.name || 'Unknown';
               return (
@@ -331,14 +308,24 @@ export default function QuizCreateEdit() {
                   <h3 className="font-headline-md text-[18px] text-on-background">{quiz.topic}</h3>
                   <div className="flex items-center gap-4 text-secondary font-label-sm text-label-sm">
                     <span className="flex items-center gap-1">
-                      <span className="material-symbols-outlined text-[16px]">help_outline</span>
+                      <span aria-hidden="true" className="material-symbols-outlined text-[16px]">help_outline</span>
                       {quiz.questionCount} questions
                     </span>
                     <span className="flex items-center gap-1">
-                      <span className="material-symbols-outlined text-[16px]">source</span>
+                      <span aria-hidden="true" className="material-symbols-outlined text-[16px]">source</span>
                       {quiz.source === 'ai_generated' ? 'AI' : 'Manual'}
                     </span>
+                    {quiz.timeLimitSeconds && (
+                      <span className="flex items-center gap-1">
+                        <span aria-hidden="true" className="material-symbols-outlined text-[16px]">timer</span>
+                        {Math.round(quiz.timeLimitSeconds / 60) || '<1'} min
+                      </span>
+                    )}
                   </div>
+                  {/* Only the author can change a quiz; the API enforces this too. */}
+                  {!isOwn ? (
+                    <p className="mt-auto pt-1 font-label-sm text-label-sm text-secondary">By {quiz.teacherName || 'a co-teacher'}</p>
+                  ) : (
                   <div className="flex gap-2 mt-auto pt-1">
                     <button
                       onClick={() => openEdit(quiz.id)}
@@ -364,9 +351,10 @@ export default function QuizCreateEdit() {
                       className="p-2 rounded-lg text-outline hover:text-error hover:bg-error-container transition-colors"
                       aria-label={`Delete ${quiz.topic}`}
                     >
-                      <span className="material-symbols-outlined text-[18px]">delete</span>
+                      <span aria-hidden="true" className="material-symbols-outlined text-[18px]">delete</span>
                     </button>
                   </div>
+                  )}
                 </div>
               );
             })}
@@ -376,10 +364,12 @@ export default function QuizCreateEdit() {
         /* ── Create/Edit form ── */
         <>
           {/* Quiz meta */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-sp-md mb-sp-lg">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-sp-md mb-sp-lg">
             <div>
-              <label className="font-label-sm text-label-sm text-secondary uppercase tracking-wider block mb-1">Quiz Title</label>
+              <label htmlFor="quiz-title" className="font-label-sm text-label-sm text-secondary uppercase tracking-wider block mb-1">Quiz Title</label>
               <input
+                id="quiz-title"
+                maxLength={200}
                 type="text"
                 className="w-full border border-outline-variant rounded-xl px-sp-md py-sp-sm font-body-md text-body-md outline-none focus:border-primary transition-colors"
                 placeholder="e.g. Sorting Algorithms Quiz"
@@ -388,8 +378,9 @@ export default function QuizCreateEdit() {
               />
             </div>
             <div>
-              <label className="font-label-sm text-label-sm text-secondary uppercase tracking-wider block mb-1">Subject</label>
+              <label htmlFor="quiz-subject" className="font-label-sm text-label-sm text-secondary uppercase tracking-wider block mb-1">Subject</label>
               <select
+                id="quiz-subject"
                 className="w-full border border-outline-variant rounded-xl px-sp-md py-sp-sm font-body-md text-body-md outline-none focus:border-primary transition-colors bg-white disabled:opacity-50 disabled:cursor-not-allowed"
                 value={subjectId}
                 onChange={(e) => setSubjectId(e.target.value)}
@@ -399,6 +390,20 @@ export default function QuizCreateEdit() {
                   <option key={s.subjectId} value={s.subjectId}>{s.name}</option>
                 ))}
               </select>
+            </div>
+            <div>
+              <label htmlFor="quiz-time-limit" className="font-label-sm text-label-sm text-secondary uppercase tracking-wider block mb-1">Time limit (minutes)</label>
+              <input
+                id="quiz-time-limit"
+                type="number"
+                min="1"
+                max={MAX_TIME_LIMIT_MINUTES}
+                step="any"
+                className="w-full border border-outline-variant rounded-xl px-sp-md py-sp-sm font-body-md text-body-md outline-none focus:border-primary transition-colors"
+                placeholder="No limit"
+                value={timeLimit}
+                onChange={(e) => setTimeLimit(e.target.value)}
+              />
             </div>
           </div>
 
@@ -418,7 +423,7 @@ export default function QuizCreateEdit() {
                     : 'text-secondary hover:bg-surface-container-low'
                 )}
               >
-                <span className="material-symbols-outlined text-[18px]">{tab.icon}</span>
+                <span aria-hidden="true" className="material-symbols-outlined text-[18px]">{tab.icon}</span>
                 {tab.label}
               </button>
             ))}
@@ -430,7 +435,7 @@ export default function QuizCreateEdit() {
               {mode === 'ai' ? (
                 <div className="bg-white rounded-2xl p-sp-md border border-outline-variant space-y-sp-md">
                   <div className="flex items-center gap-2 mb-2">
-                    <span className="material-symbols-outlined text-primary" style={{ fontVariationSettings: "'FILL' 1" }}>auto_awesome</span>
+                    <span aria-hidden="true" className="material-symbols-outlined text-primary" style={{ fontVariationSettings: "'FILL' 1" }}>auto_awesome</span>
                     <h3 className="font-headline-md text-headline-md text-on-background">AI-Assisted Generation</h3>
                   </div>
                   <p className="font-body-md text-body-md text-secondary">
@@ -448,7 +453,7 @@ export default function QuizCreateEdit() {
                       </>
                     ) : (
                       <>
-                        <span className="material-symbols-outlined text-[18px]">auto_awesome</span>
+                        <span aria-hidden="true" className="material-symbols-outlined text-[18px]">auto_awesome</span>
                         Generate Draft ({selectedMats.size} material{selectedMats.size !== 1 ? 's' : ''})
                       </>
                     )}
@@ -469,7 +474,7 @@ export default function QuizCreateEdit() {
                     onClick={addQuestion}
                     className="w-full h-12 rounded-2xl border-2 border-dashed border-outline-variant text-secondary font-label-md text-label-md hover:border-primary hover:text-primary transition-all flex items-center justify-center gap-2"
                   >
-                    <span className="material-symbols-outlined">add</span>
+                    <span aria-hidden="true" className="material-symbols-outlined">add</span>
                     Add Question
                   </button>
                 </>

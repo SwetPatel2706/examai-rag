@@ -43,6 +43,7 @@ export async function getMaterialStatus(id) {
   return {
     id: data.id,
     status: data.status,
+    stalled: data.stalled ?? false,
     ingestionVersion: data.ingestion_version,
     processedAt: data.processed_at ?? null,
   };
@@ -54,7 +55,7 @@ export async function getMaterialDownloadUrl(id) {
   return { url: data.url, expiresIn: data.expires_in ?? 300 };
 }
 
-/** POST /api/materials/:id/retry — re-run ingestion for a failed material. */
+/** POST /api/materials/:id/retry — re-run ingestion for a failed or stalled material. */
 export async function retryMaterial(id) {
   const data = await request(`/api/materials/${id}/retry`, { method: 'POST' });
   invalidateMaterialData();

@@ -9,7 +9,7 @@ from app.models.user import User
 from app.services.subject_service import get_user_subjects, check_subject_access, get_subject_teachers
 from app.services.material_service import get_materials, serialize_material
 from app.schemas.subject import SubjectResponse, SubjectDetailResponse, TeacherRosterResponse
-from app.schemas.material import MaterialResponse, MaterialsListResponse
+from app.schemas.material import MaterialsListResponse
 from app.schemas.common import StandardResponse
 
 router = APIRouter(prefix="/api/subjects", tags=["Subjects"])

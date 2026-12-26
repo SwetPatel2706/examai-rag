@@ -1,24 +1,26 @@
 from fastapi import APIRouter, Depends, Query, HTTPException, UploadFile, File, Form
-import asyncio
+import logging
 from typing import Optional
 from sqlalchemy.orm import Session
 from uuid import UUID
 
 from app.db.session import get_db
 from app.auth.dependencies import get_current_user
+from app.models.material import Material
 from app.models.user import User
 from app.services.material_service import get_materials, get_material_by_id, update_material_metadata, serialize_material
 from app.services.material_ingestion_service import (
     MAX_BYTES,
     MAX_BYTES_MESSAGE,
-    mark_deleting,
-    start_retry,
+    delete_material,
+    retry_material,
     upload_material,
 )
-from app.services.ingestion.pipeline import IngestionPipeline
-from app.utils.storage import StorageClient
+from app.utils.storage import StorageClient, is_missing_object_error
 from app.schemas.material import MaterialUpdateRequest, MaterialsListResponse, MaterialStatusResponse
 from app.schemas.common import StandardResponse
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/materials", tags=["Materials"])
 
@@ -85,39 +87,35 @@ def material_status(material_id: UUID, current_user: User = Depends(get_current_
     material = get_material_by_id(db, material_id, current_user)
     return StandardResponse.ok(data=MaterialStatusResponse.model_validate(material).model_dump(mode="json"))
 
-@router.get("/{material_id}/download", response_model=StandardResponse)
-async def material_download(material_id: UUID, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def _downloadable_material(
+    material_id: UUID, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)
+) -> Material:
+    """Sync dependency, so the lookup runs in the threadpool."""
     material = get_material_by_id(db, material_id, current_user)
     if material.status == "deleting":
         raise HTTPException(status_code=409, detail="Material is being deleted")
-    url = await StorageClient().signed_url(material.storage_path)
+    return material
+
+
+@router.get("/{material_id}/download", response_model=StandardResponse)
+async def material_download(material: Material = Depends(_downloadable_material)):
+    try:
+        url = await StorageClient().signed_url(material.storage_path, download_name=material.filename)
+    except Exception as exc:
+        if is_missing_object_error(exc):
+            raise HTTPException(status_code=404, detail="The original file is no longer available.") from exc
+        logger.warning("Signing a download URL failed: %s %s", type(exc).__name__, exc)
+        raise HTTPException(status_code=502, detail="The download could not be prepared. Please try again.") from exc
     return StandardResponse.ok(data={"url": url, "expires_in": 300})
 
 @router.post("/{material_id}/retry", response_model=StandardResponse, status_code=202)
-async def retry_material(material_id: UUID, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    material = get_material_by_id(db, material_id, current_user)
-    version = start_retry(db, material, current_user)
-    try:
-        data = await StorageClient().download(material.storage_path)
-        material = await asyncio.to_thread(
-            IngestionPipeline().process, db, material.id, data, version=version
-        )
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Material retry failed: {exc}") from exc
+async def retry_material_route(material_id: UUID, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    material = await retry_material(db, current_user, material_id)
     return StandardResponse.ok(data=serialize_material(material).model_dump(mode="json"))
 
 @router.delete("/{material_id}", response_model=StandardResponse)
-async def delete_material(material_id: UUID, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    material = get_material_by_id(db, material_id, current_user)
-    mark_deleting(db, material, current_user)
-    try:
-        await StorageClient().delete(material.storage_path)
-        await asyncio.to_thread(IngestionPipeline().qdrant.delete_material, material.id)
-        db.delete(material)
-        db.commit()
-    except Exception as exc:
-        # Keep the row in deleting state for an operator/retry job; never resurrect it.
-        raise HTTPException(status_code=502, detail=f"Material cleanup incomplete: {exc}") from exc
+async def delete_material_route(material_id: UUID, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    await delete_material(db, current_user, material_id)
     return StandardResponse.ok(data={"deleted": True})
 
 

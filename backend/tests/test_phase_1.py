@@ -12,7 +12,6 @@ from app.auth.dependencies import get_current_user
 from app.models.user import User
 from app.models.subject import Subject, SubjectTeacher, StudentSubject
 from app.models.material import Material
-from app.services.material_service import update_material_status
 
 # Use StaticPool so the in-memory SQLite DB is shared across all connections
 # (by default, each :memory: connection gets its own isolated DB)
@@ -202,33 +201,6 @@ def test_materials_include_teacher_attribution(db_session):
     assert res.json()["data"]["teacher_name"] == "Dr. Owner"
 
 
-def test_material_status_transitions(db_session):
-    # 1. Create a processing material
-    m = Material(
-        id=uuid.uuid4(),
-        subject_id=uuid.uuid4(),
-        teacher_id=uuid.uuid4(),
-        filename="test.pdf",
-        file_type="pdf",
-        storage_path="path/test.pdf",
-        status="processing"
-    )
-    db_session.add(m)
-    db_session.commit()
-
-    # Valid transition: processing -> ready
-    m = update_material_status(db_session, m.id, "ready")
-    assert m.status == "ready"
-    assert m.processed_at is not None
-
-    # Invalid transition: failed -> ready
-    m.status = "failed"
-    db_session.commit()
-    with pytest.raises(ValueError) as excinfo:
-        update_material_status(db_session, m.id, "ready")
-    assert "Cannot transition material status directly from failed to ready" in str(excinfo.value)
-
-
 def test_login_upstream_network_error(monkeypatch):
     client = TestClient(app)
     import httpx
@@ -242,5 +214,5 @@ def test_login_upstream_network_error(monkeypatch):
     assert res.status_code == 503
     payload = res.json()
     assert payload["success"] is False
-    assert payload["error"]["code"] == "HTTP_ERROR"
+    assert payload["error"]["code"] == "SERVICE_UNAVAILABLE"
     assert "Authentication service unavailable" in payload["error"]["message"]

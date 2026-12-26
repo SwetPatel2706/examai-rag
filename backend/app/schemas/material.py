@@ -16,6 +16,7 @@ class MaterialResponse(BaseModel):
     filename: str
     file_type: str
     status: str
+    stalled: bool = False  # "processing" was cut off; the owner can retry
     ingestion_version: int = 0
     display_name: Optional[str] = None
     notes: Optional[str] = None
@@ -26,6 +27,7 @@ class MaterialStatusResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
     status: str
+    stalled: bool = False
     ingestion_version: int
     processed_at: Optional[datetime.datetime] = None
 

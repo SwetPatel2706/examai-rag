@@ -79,7 +79,14 @@ def get_quiz_analytics(db: Session, user: User, quiz_id: UUID) -> QuizAnalyticsO
         .count()
     )
 
-    attempts = db.query(QuizAttempt).filter(QuizAttempt.quiz_id == quiz.id).all()
+    # Class results cover the current class: an attempt by a since-unenrolled
+    # student would otherwise make "completed" exceed the class size.
+    attempts = (
+        db.query(QuizAttempt)
+        .join(StudentSubject, StudentSubject.student_id == QuizAttempt.student_id)
+        .filter(QuizAttempt.quiz_id == quiz.id, StudentSubject.subject_id == quiz.subject_id)
+        .all()
+    )
     attempt_count = len(attempts)
     empty = attempt_count == 0
 
@@ -87,9 +94,8 @@ def get_quiz_analytics(db: Session, user: User, quiz_id: UUID) -> QuizAnalyticsO
     avg_score = round(sum(scores) / len(scores)) if scores else None
     completion_pct = round(attempt_count / class_size * 100) if class_size else 0
 
-    # Question accuracy. Denominator is attempt count: a validated attempt
-    # always answers every question (enforced by grading_service), so no
-    # per-question "answered" variance exists.
+    # Question accuracy. Denominator is attempt count, so an unanswered
+    # question counts as incorrect here, exactly as it does in the score.
     question_accuracy = []
     for question in quiz.questions:
         correct = sum(

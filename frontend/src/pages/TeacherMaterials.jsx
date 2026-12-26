@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import AppLayout from '@/components/layout/AppLayout';
 import { SectionHeader } from '@/components/ui/shared';
 import { Pagination } from '@/components/ui/pagination';
-import { EmptyState, ErrorState } from '@/components/ui/states';
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/states';
 import { MaterialsSkeleton } from '@/components/ui/skeletons';
 import { cn } from '@/lib/utils';
 import { getTypeConfig } from '@/lib/materials';
@@ -25,9 +25,14 @@ const ALLOWED_EXTENSIONS = ['pdf', 'pptx', 'docx'];
 const SUPPORTED_FORMATS = ALLOWED_EXTENSIONS.map((extension) => extension.toUpperCase()).join(', ');
 const ACCEPTED_FORMATS = ALLOWED_EXTENSIONS.map((extension) => `.${extension}`).join(',');
 
+// Mirrors the API's upload limit, so a large file fails before it is sent.
+const MAX_FILE_MB = 25;
+
 const STATUS_BADGE = {
   processing: { label: 'Processing', cls: 'bg-primary-fixed text-primary' },
   ready: { label: 'Ready', cls: 'bg-tertiary-fixed/30 text-tertiary' },
+  // Cut off by a server restart; Retry starts it again.
+  stalled: { label: 'Interrupted', cls: 'bg-error-container text-error' },
   failed: { label: 'Failed', cls: 'bg-error-container text-error' },
   deleting: { label: 'Deleting', cls: 'bg-surface-container-high text-on-surface-variant' },
 };
@@ -84,7 +89,7 @@ export default function TeacherMaterials() {
   }, [responsePages]);
 
   // Poll ingestion status for any 'processing' materials.
-  const processingIds = materials.filter((m) => m.status === 'processing').map((m) => m.id);
+  const processingIds = materials.filter((m) => m.status === 'processing' && !m.stalled).map((m) => m.id);
   const processingKey = processingIds.join(',');
   const { reload: reloadMaterials } = materialsApi;
   useEffect(() => {
@@ -93,7 +98,7 @@ export default function TeacherMaterials() {
       try {
         const ids = processingKey.split(',').filter(Boolean);
         const statuses = await Promise.all(ids.map(getMaterialStatus));
-        if (statuses.some((s) => s.status !== 'processing')) reloadMaterials();
+        if (statuses.some((s) => s.status !== 'processing' || s.stalled)) reloadMaterials();
       } catch {
         // transient poll failure — keep polling
       }
@@ -116,13 +121,21 @@ export default function TeacherMaterials() {
 
   function handleFileInput(e) {
     const file = e.target.files?.[0];
+    // Clear the input so choosing the same file again fires another change.
+    e.target.value = '';
     if (!file) return;
+    let problem = null;
     if (!isFileSupported(file)) {
-      setRejectionMsg(`Unsupported file: ${file.name}. Only ${SUPPORTED_FORMATS} are supported.`);
+      problem = `Unsupported file: ${file.name}. Only ${SUPPORTED_FORMATS} are supported.`;
+    } else if (file.size > MAX_FILE_MB * 1024 * 1024) {
+      problem = `${file.name} is larger than the ${MAX_FILE_MB} MB limit.`;
+    }
+    if (problem) {
+      setUploadError({ message: problem });
       setSelectedFile(null);
       return;
     }
-    setRejectionMsg(null);
+    setUploadError(null);
     setSelectedFile(file);
   }
 
@@ -137,6 +150,8 @@ export default function TeacherMaterials() {
       materialsApi.reload();
     } catch (err) {
       setUploadError(err);
+      // A file that fails processing is still listed, with Retry and Delete.
+      materialsApi.reload();
     } finally {
       setUploading(false);
     }
@@ -149,6 +164,7 @@ export default function TeacherMaterials() {
       materialsApi.reload();
     } catch (err) {
       setRejectionMsg(`Could not retry: ${err.message}`);
+      materialsApi.reload();
     }
   }
 
@@ -185,7 +201,8 @@ export default function TeacherMaterials() {
     );
   }
 
-  const pageError = subjectsApi.error || materialsApi.error;
+  // A failed refresh keeps the last data on screen.
+  const pageError = (!subjectsApi.data && subjectsApi.error) || (!materialsApi.data && materialsApi.error);
   if (pageError) {
     return (
       <AppLayout role="teacher">
@@ -231,7 +248,7 @@ export default function TeacherMaterials() {
       {rejectionMsg && (
         <div role="alert" className="mb-sp-md p-sp-md bg-error-container text-error rounded-2xl flex items-center justify-between font-label-md">
           <div className="flex items-center gap-2">
-            <span className="material-symbols-outlined text-[20px]">error</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[20px]">error</span>
             <span>{rejectionMsg}</span>
           </div>
           <button type="button" onClick={() => setRejectionMsg(null)} aria-label="Dismiss error" className="hover:opacity-75">
@@ -263,7 +280,7 @@ export default function TeacherMaterials() {
               : 'cursor-pointer border-outline-variant bg-white hover:border-primary/50 hover:bg-primary-fixed/5'
           )}
         >
-          <span className="material-symbols-outlined text-[48px] mb-sp-md text-secondary">cloud_upload</span>
+          <span aria-hidden="true" className="material-symbols-outlined text-[48px] mb-sp-md text-secondary">cloud_upload</span>
           <p className="font-headline-md text-headline-md text-on-background mb-1">
             {subjects.length === 0 ? 'Uploads are unavailable yet' : 'Click to upload materials'}
           </p>
@@ -278,7 +295,9 @@ export default function TeacherMaterials() {
       {/* Materials Table */}
       <section>
         <SectionHeader title={`All Materials (${totalMaterials})`} />
-        {materials.length === 0 ? (
+        {materialsApi.loading ? (
+          <LoadingState label="Loading materials…" />
+        ) : materials.length === 0 ? (
           <EmptyState
             icon="folder_off"
             title="No materials yet"
@@ -299,7 +318,7 @@ export default function TeacherMaterials() {
                   {materials.map((mat) => {
                     const typeConfig = getTypeConfig(mat.fileType);
                     const isOwn = mat.teacherId === user?.id;
-                    const badge = STATUS_BADGE[mat.status] ?? { label: mat.status || 'Unknown', cls: 'bg-surface-container-high text-on-surface-variant' };
+                    const badge = STATUS_BADGE[mat.stalled ? 'stalled' : mat.status] ?? { label: mat.status || 'Unknown', cls: 'bg-surface-container-high text-on-surface-variant' };
                     const subjectName = subjects.find((s) => s.subjectId === mat.subjectId)?.name || 'Unknown';
                     return (
                       <tr key={mat.id} className="hover:bg-surface-container-low transition-colors group">
@@ -307,7 +326,7 @@ export default function TeacherMaterials() {
                         <td className="px-sp-md py-sp-md">
                           <div className="flex items-center gap-3">
                             <div className={cn('w-9 h-9 rounded-lg flex items-center justify-center shrink-0', typeConfig.bg)}>
-                              <span className={cn('material-symbols-outlined text-[18px]', typeConfig.color)}>{typeConfig.icon}</span>
+                              <span aria-hidden="true" className={cn('material-symbols-outlined text-[18px]', typeConfig.color)}>{typeConfig.icon}</span>
                             </div>
                             <span className="font-label-md text-label-md text-on-surface max-w-[200px] truncate">{mat.name}</span>
                           </div>
@@ -332,17 +351,17 @@ export default function TeacherMaterials() {
                                 aria-label={`Download ${mat.name}`}
                                 className="p-sp-xs rounded-lg hover:bg-surface-container text-outline hover:text-primary transition-colors"
                               >
-                                <span className="material-symbols-outlined text-[18px]">download</span>
+                                <span aria-hidden="true" className="material-symbols-outlined text-[18px]">download</span>
                               </button>
                             )}
-                            {mat.status === 'failed' && (
+                            {isOwn && (mat.status === 'failed' || mat.stalled) && (
                               <button
                                 onClick={() => handleRetry(mat)}
                                 title="Retry ingestion"
                                 aria-label={`Retry ${mat.name}`}
                                 className="p-sp-xs rounded-lg hover:bg-surface-container text-outline hover:text-primary transition-colors"
                               >
-                                <span className="material-symbols-outlined text-[18px]">refresh</span>
+                                <span aria-hidden="true" className="material-symbols-outlined text-[18px]">refresh</span>
                               </button>
                             )}
                             {isOwn && (
@@ -352,7 +371,7 @@ export default function TeacherMaterials() {
                                 aria-label={`Delete ${mat.name}`}
                                 className="p-sp-xs rounded-lg hover:bg-error-container text-outline hover:text-error transition-colors"
                               >
-                                <span className="material-symbols-outlined text-[18px]">delete</span>
+                                <span aria-hidden="true" className="material-symbols-outlined text-[18px]">delete</span>
                               </button>
                             )}
                           </div>
@@ -424,7 +443,7 @@ export default function TeacherMaterials() {
               />
               {selectedFile ? (
                 <>
-                  <span className="material-symbols-outlined text-[32px] text-tertiary">description</span>
+                  <span aria-hidden="true" className="material-symbols-outlined text-[32px] text-tertiary">description</span>
                   <span className="font-label-md text-label-md text-tertiary font-semibold break-all max-w-xs">
                     {selectedFile.name}
                   </span>
@@ -434,12 +453,12 @@ export default function TeacherMaterials() {
                 </>
               ) : (
                 <>
-                  <span className="material-symbols-outlined text-[40px] text-secondary">cloud_upload</span>
+                  <span aria-hidden="true" className="material-symbols-outlined text-[40px] text-secondary">cloud_upload</span>
                   <span className="font-label-md text-label-md text-on-surface">
                     Click to choose a file
                   </span>
                   <span className="font-body-sm text-body-sm text-secondary">
-                    {SUPPORTED_FORMATS} supported
+                    {SUPPORTED_FORMATS} supported, up to {MAX_FILE_MB} MB
                   </span>
                 </>
               )}
@@ -447,8 +466,8 @@ export default function TeacherMaterials() {
           </div>
 
           {uploadError && (
-            <div className="flex items-center gap-2 rounded-xl bg-error-container p-3">
-              <span className="material-symbols-outlined text-[18px] text-error">error</span>
+            <div role="alert" className="flex items-center gap-2 rounded-xl bg-error-container p-3">
+              <span aria-hidden="true" className="material-symbols-outlined text-[18px] text-error">error</span>
               <p className="text-error font-label-sm text-label-sm">{uploadError.message}</p>
             </div>
           )}

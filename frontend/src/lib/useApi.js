@@ -29,11 +29,17 @@ function initialState(cacheKey, enabled) {
  *   generated content, and expiring URLs).
  * - `staleMs`: freshness window for this resource (default 60s).
  * - `enabled`: when false, no request is issued and `loading` is false.
+ * - `keepPreviousData`: while a new key loads, keep returning the last data
+ *   so filters and search boxes stay mounted. If the new key fails, `error` is
+ *   set alongside that data.
+ *
+ * `reload` on a cached resource also keeps the current data on screen while it
+ * refetches.
  *
  * Exposes { data, loading, error, validating, reload }.
  * Errors are ApiError instances carrying `message` and `code`.
  */
-export function useApi(fetcher, deps = [], { key, staleMs, enabled = true } = {}) {
+export function useApi(fetcher, deps = [], { key, staleMs, enabled = true, keepPreviousData = false } = {}) {
   const cacheKey = key ? buildCacheKey(key) : null;
   const [state, setState] = useState(() => initialState(cacheKey, enabled));
   const [reloadKey, setReloadKey] = useState(0);
@@ -45,7 +51,12 @@ export function useApi(fetcher, deps = [], { key, staleMs, enabled = true } = {}
 
   // A route-param change can reuse the same component instance. Do not let
   // the previous resource flash while the effect switches to the new key.
-  const visibleState = state.key === cacheKey ? state : initialState(cacheKey, enabled);
+  const currentState = state.key === cacheKey ? state : initialState(cacheKey, enabled);
+  const lastDataRef = useRef(undefined);
+  if (currentState.data !== undefined) lastDataRef.current = currentState.data;
+  const visibleState = keepPreviousData && enabled && currentState.data === undefined && lastDataRef.current !== undefined
+    ? { ...currentState, data: lastDataRef.current, loading: false, validating: currentState.loading }
+    : currentState;
 
   useEffect(() => {
     if (!enabled) {
@@ -54,7 +65,13 @@ export function useApi(fetcher, deps = [], { key, staleMs, enabled = true } = {}
     }
 
     let cancelled = false;
-    setState(initialState(cacheKey, enabled));
+    // Same key with nothing cached means a reload: keep showing what we have.
+    const startLoading = (current) => {
+      const next = initialState(cacheKey, enabled);
+      const reloading = cacheKey && next.loading && current.key === cacheKey && current.data !== undefined;
+      return reloading ? { ...current, error: null, validating: true } : next;
+    };
+    setState(startLoading);
 
     async function run() {
       if (cacheKey) {
@@ -82,7 +99,7 @@ export function useApi(fetcher, deps = [], { key, staleMs, enabled = true } = {}
 
         // Missing — fetch, deduplicated across readers of the same key.
         if (!cancelled) {
-          setState({ key: cacheKey, data: undefined, loading: true, error: null, validating: false });
+          setState(startLoading);
         }
         try {
           const result = await getOrFetch(cacheKey, fetcher, { staleMs });
@@ -91,7 +108,13 @@ export function useApi(fetcher, deps = [], { key, staleMs, enabled = true } = {}
           }
         } catch (err) {
           if (!cancelled) {
-            setState({ key: cacheKey, data: undefined, loading: false, error: err, validating: false });
+            setState((current) => ({
+              key: cacheKey,
+              data: current.key === cacheKey ? current.data : undefined,
+              loading: false,
+              error: err,
+              validating: false,
+            }));
           }
         }
         return;

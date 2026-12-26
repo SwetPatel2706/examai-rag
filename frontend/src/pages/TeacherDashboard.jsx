@@ -89,7 +89,6 @@ export default function TeacherDashboard() {
   }
 
   const stats = statsApi.data;
-  const first = user?.name ? user.name.split(' ')[0] : 'Teacher';
 
   const statCards = [
     { icon: 'groups', iconBg: 'bg-primary-fixed', iconColor: 'text-primary', label: 'Active Students', value: String(stats.activeStudents) },
@@ -103,7 +102,7 @@ export default function TeacherDashboard() {
       <section className="mb-sp-lg">
         <div className="flex items-end justify-between mb-sp-md">
           <div>
-            <p className="font-label-md text-label-md text-primary font-bold mb-sp-xs">Welcome back, {first}</p>
+            <p className="font-label-md text-label-md text-primary font-bold mb-sp-xs">Welcome back, {user?.name || 'Teacher'}</p>
             <h1 className="font-headline-lg text-headline-lg text-on-surface">Dashboard Overview</h1>
           </div>
           <button
@@ -111,7 +110,7 @@ export default function TeacherDashboard() {
             onClick={() => navigateWithIntent(navigate, '/teacher/quiz/create')}
             className="h-10 px-6 bg-primary text-on-primary font-label-md text-label-md rounded-full flex items-center gap-2 hover:scale-95 transition-all duration-150 shadow-md"
           >
-            <span className="material-symbols-outlined text-[18px]">add</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[18px]">add</span>
             Create Quiz
           </button>
         </div>
@@ -155,7 +154,7 @@ export default function TeacherDashboard() {
         {statCards.map((stat) => (
           <div key={stat.label} className="bg-white p-sp-md rounded-2xl ambient-shadow card-hover">
             <div className={`h-10 w-10 ${stat.iconBg} ${stat.iconColor} rounded-xl flex items-center justify-center mb-sp-sm`}>
-              <span className="material-symbols-outlined">{stat.icon}</span>
+              <span aria-hidden="true" className="material-symbols-outlined">{stat.icon}</span>
             </div>
             <p className="font-label-md text-label-md text-on-surface-variant">{stat.label}</p>
             <h3 className="font-display-lg text-display-lg text-on-surface mt-sp-xs leading-none">{stat.value}</h3>
@@ -167,11 +166,11 @@ export default function TeacherDashboard() {
           <p className="font-label-md text-label-md opacity-80">Avg. Section Score</p>
           <h3 className="font-display-lg text-display-lg mt-sp-xs leading-none">{stats.avgSectionScore == null ? '—' : `${stats.avgSectionScore}%`}</h3>
           <div className="mt-sp-md flex items-center gap-sp-xs">
-            <span className="material-symbols-outlined" style={{ fontVariationSettings: "'FILL' 1" }}>trending_up</span>
+            <span aria-hidden="true" className="material-symbols-outlined" style={{ fontVariationSettings: "'FILL' 1" }}>trending_up</span>
             <span className="text-label-sm font-label-sm">Across your subjects</span>
           </div>
           <div className="absolute -right-4 -bottom-4 opacity-20">
-            <span className="material-symbols-outlined text-[100px]">functions</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[100px]">functions</span>
           </div>
         </div>
       </section>

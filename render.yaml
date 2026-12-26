@@ -1,0 +1,60 @@
+# Render Blueprint: the API (Docker) and the web app (static site).
+# Values marked sync: false are entered in the Render dashboard, never here.
+#
+# Neither migrations nor deploys run automatically, because new code fails on
+# an old schema. For a version with new files in backend/migrations/versions,
+# run `alembic upgrade head` first, then deploy both services by hand.
+services:
+  - type: web
+    name: examai-api
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # torch and the embedding model need more than the 512 MB of the smaller plans.
+    plan: standard
+    autoDeployTrigger: "off"
+    healthCheckPath: /health
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: LOG_LEVEL
+        value: info
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: SUPABASE_STORAGE_BUCKET
+        sync: false
+      - key: CORS_ORIGINS # the web app's URL, e.g. https://examai-web.onrender.com
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: QDRANT_URL
+        sync: false
+      - key: QDRANT_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+
+  - type: web
+    name: examai-web
+    runtime: static
+    autoDeployTrigger: "off"
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: VITE_API_BASE_URL # the API's URL, e.g. https://examai-api.onrender.com
+        sync: false
+    # Client-side routes such as /student/quizzes must survive a reload.
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html

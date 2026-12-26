@@ -8,15 +8,19 @@ sharing the same UUID — mirroring ``seed.py:provision_user``.
 import logging
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi.concurrency import run_in_threadpool
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import require_admin
 from app.auth.supabase_client import supabase_auth
 from app.db.session import get_db
+from app.models.material import Material
 from app.models.subject import StudentSubject, Subject, SubjectTeacher
 from app.models.user import User
 from app.schemas.admin import (
+    AdminContentTransfer,
     AdminMembershipCreate,
     AdminSubjectCreate,
     AdminSubjectUpdate,
@@ -26,12 +30,37 @@ from app.schemas.admin import (
 )
 from app.schemas.common import StandardResponse
 from app.schemas.subject import SubjectResponse
+from app.services.content_transfer_service import owned_content, require_no_content, transfer_content
+from app.services.material_ingestion_service import MaterialAsset, cleanup_material_assets
+from app.utils.sql import like_pattern
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/admin", tags=["Admin"])
 
 MANAGEABLE_ROLES = ("teacher", "student")
+EMAIL_TAKEN = "A user with this email already exists"
+
+
+def _commit_unique(db: Session, conflict_detail: str) -> None:
+    """Commit, reporting a lost uniqueness race as 409 like the pre-check does."""
+    try:
+        db.commit()
+    except IntegrityError as e:
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, conflict_detail) from e
+
+
+def _material_assets(db: Session, *criteria) -> list[MaterialAsset]:
+    """Files/vectors the database cascade cannot reach; read before deleting."""
+    return [(m.id, m.storage_path) for m in db.query(Material.id, Material.storage_path).filter(*criteria)]
+
+
+def _get_managed_user_or_404(db: Session, user_id: uuid.UUID) -> User:
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user or user.role not in MANAGEABLE_ROLES:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    return user
 
 
 # ── Users ────────────────────────────────────────────────────────────────────
@@ -52,10 +81,10 @@ def list_users(
     if role:
         query = query.filter(User.role == role)
     if search:
-        like = f"%{search.lower()}%"
-        query = query.filter((User.email.ilike(like)) | (User.name.ilike(like)))
+        like = like_pattern(search)
+        query = query.filter(User.email.ilike(like, escape="\\") | User.name.ilike(like, escape="\\"))
     total = query.count()
-    users = query.order_by(User.created_at.desc()).offset((page - 1) * size).limit(size).all()
+    users = query.order_by(User.created_at.desc(), User.id).offset((page - 1) * size).limit(size).all()
     items = [AdminUserResponse.model_validate(u).model_dump(mode="json") for u in users]
     pages = (total + size - 1) // size
     return StandardResponse.ok(data={"items": items, "total": total, "page": page, "pages": pages, "size": size})
@@ -67,9 +96,7 @@ def get_user(
     _admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user or user.role not in MANAGEABLE_ROLES:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    user = _get_managed_user_or_404(db, user_id)
     return StandardResponse.ok(data=AdminUserResponse.model_validate(user).model_dump(mode="json"))
 
 
@@ -80,8 +107,8 @@ async def create_user(
     db: Session = Depends(get_db),
 ):
     email = body.email.lower().strip()
-    if db.query(User).filter(User.email == email).first():
-        raise HTTPException(status.HTTP_409_CONFLICT, "A user with this email already exists")
+    if await run_in_threadpool(db.query(User).filter(User.email == email).first):
+        raise HTTPException(status.HTTP_409_CONFLICT, EMAIL_TAKEN)
     try:
         sb_user = await supabase_auth.admin_create_user(email, body.password)
     except ValueError as e:
@@ -93,12 +120,23 @@ async def create_user(
         user_uuid = uuid.UUID(sb_user["id"])
     except (KeyError, ValueError, TypeError) as e:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Auth provider returned an invalid user id") from e
+    already_existed = bool(sb_user.get("already_existed"))
+    if already_existed:
+        # The auth account outlived its profile. Adopt it, but only if it is
+        # truly unclaimed, and apply the password the admin just chose.
+        if await run_in_threadpool(db.get, User, user_uuid):
+            raise HTTPException(status.HTTP_409_CONFLICT, "This auth account already belongs to another user")
+        try:
+            await supabase_auth.admin_set_password(str(user_uuid), body.password)
+        except Exception as e:
+            logger.warning("Supabase admin_set_password failed: %s %s", type(e).__name__, e)
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Failed to update the existing auth account") from e
     user = User(id=user_uuid, email=email, name=body.name, role=body.role)
-    db.add(user)
     try:
-        db.commit()
+        created = await run_in_threadpool(_insert_user, db, user)
     except Exception:
-        db.rollback()
+        if already_existed:
+            raise  # never delete an account this request did not create
         try:
             await supabase_auth.admin_delete_user(str(user_uuid))
         except Exception as cleanup_error:
@@ -107,8 +145,14 @@ async def create_user(
                 user_uuid, type(cleanup_error).__name__, cleanup_error,
             )
         raise
+    return StandardResponse.ok(data=created)
+
+
+def _insert_user(db: Session, user: User) -> dict:
+    db.add(user)
+    _commit_unique(db, EMAIL_TAKEN)
     db.refresh(user)
-    return StandardResponse.ok(data=AdminUserResponse.model_validate(user).model_dump(mode="json"))
+    return AdminUserResponse.model_validate(user).model_dump(mode="json")
 
 
 @router.patch("/users/{user_id}", response_model=StandardResponse)
@@ -118,9 +162,7 @@ def update_user(
     _admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user or user.role not in MANAGEABLE_ROLES:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    user = _get_managed_user_or_404(db, user_id)
     if body.name is not None:
         user.name = body.name
     if body.role is not None and body.role != user.role:
@@ -128,6 +170,8 @@ def update_user(
         # teacher-turned-student must lose their subject assignments (and
         # vice versa), otherwise stale rows leak across role semantics.
         previous_role = user.role
+        if previous_role == "teacher":
+            require_no_content(db, user)
         user.role = body.role
         if previous_role == "teacher":
             db.query(SubjectTeacher).filter_by(teacher_id=user_id).delete(synchronize_session=False)
@@ -146,15 +190,7 @@ async def delete_user(
 ):
     if user_id == admin.id:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Admins cannot delete their own account")
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user or user.role not in MANAGEABLE_ROLES:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
-    # Bulk delete: the User model declares no ORM relationships and every
-    # FK to users.id is ON DELETE CASCADE, so dependent rows are handled by
-    # the database. Session sync is disabled since the loaded instance is
-    # not touched again in this request.
-    db.query(User).filter(User.id == user_id).delete(synchronize_session=False)
-    db.commit()
+    await run_in_threadpool(_delete_profile, db, user_id)
     try:
         await supabase_auth.admin_delete_user(str(user_id))
     except Exception as e:
@@ -162,6 +198,47 @@ async def delete_user(
         # cleanup, just log so an operator can reconcile in Supabase.
         logger.warning("Supabase admin_delete_user failed for %s: %s %s", user_id, type(e).__name__, e)
     return StandardResponse.ok(data={"message": "User deleted"})
+
+
+def _delete_profile(db: Session, user_id: uuid.UUID) -> None:
+    user = _get_managed_user_or_404(db, user_id)
+    if user.role == "teacher":
+        require_no_content(db, user)
+    # Bulk delete: the remaining foreign keys to users.id are ON DELETE
+    # CASCADE, so memberships and a student's own work go with the row.
+    try:
+        db.query(User).filter(User.id == user_id).delete(synchronize_session=False)
+        db.commit()
+    except IntegrityError as e:  # content added since the check
+        db.rollback()
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "This teacher has just added content. Transfer it to another teacher first."
+        ) from e
+
+
+@router.get("/users/{user_id}/content", response_model=StandardResponse)
+def get_user_content(
+    user_id: uuid.UUID,
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """What a teacher owns, per subject."""
+    return StandardResponse.ok(data=owned_content(db, _get_managed_user_or_404(db, user_id).id))
+
+
+@router.post("/users/{user_id}/transfer-content", response_model=StandardResponse)
+def transfer_user_content(
+    user_id: uuid.UUID,
+    body: AdminContentTransfer,
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Hand a teacher's materials and quizzes over to another teacher."""
+    source = _get_managed_user_or_404(db, user_id)
+    target = _get_managed_user_or_400(db, body.teacher_id, "teacher")
+    if source.id == target.id:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Choose a different teacher")
+    return StandardResponse.ok(data=transfer_content(db, source, target, body.subject_id))
 
 
 # ── Subjects ─────────────────────────────────────────────────────────────────
@@ -183,12 +260,12 @@ def create_subject(
     _admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    name = body.name.strip()
+    name = body.name
     if db.query(Subject).filter(Subject.name == name).first():
         raise HTTPException(status.HTTP_409_CONFLICT, "A subject with this name already exists")
     subject = Subject(name=name)
     db.add(subject)
-    db.commit()
+    _commit_unique(db, "A subject with this name already exists")
     db.refresh(subject)
     return StandardResponse.ok(data=SubjectResponse.model_validate(subject).model_dump(mode="json"))
 
@@ -203,12 +280,12 @@ def update_subject(
     subject = db.query(Subject).filter(Subject.id == subject_id).first()
     if not subject:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Subject not found")
-    name = body.name.strip()
+    name = body.name
     dup = db.query(Subject).filter(Subject.name == name, Subject.id != subject_id).first()
     if dup:
         raise HTTPException(status.HTTP_409_CONFLICT, "A subject with this name already exists")
     subject.name = name
-    db.commit()
+    _commit_unique(db, "A subject with this name already exists")
     db.refresh(subject)
     return StandardResponse.ok(data=SubjectResponse.model_validate(subject).model_dump(mode="json"))
 
@@ -216,14 +293,18 @@ def update_subject(
 @router.delete("/subjects/{subject_id}", response_model=StandardResponse)
 def delete_subject(
     subject_id: uuid.UUID,
+    background_tasks: BackgroundTasks,
     _admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    subject = db.query(Subject).filter(Subject.id == subject_id).first()
-    if not subject:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Subject not found")
-    db.delete(subject)
+    _get_subject_or_404(db, subject_id)
+    assets = _material_assets(db, Material.subject_id == subject_id)
+    # Bulk delete so the ON DELETE CASCADE foreign keys do the work. An ORM
+    # delete would first null out subject_id on materials/quizzes/decks,
+    # which is NOT NULL, and fail for any subject with content.
+    db.query(Subject).filter(Subject.id == subject_id).delete(synchronize_session=False)
     db.commit()
+    background_tasks.add_task(cleanup_material_assets, assets)
     return StandardResponse.ok(data={"message": "Subject deleted"})
 
 
@@ -260,7 +341,7 @@ def assign_teacher(
     exists = db.query(SubjectTeacher).filter_by(subject_id=subject_id, teacher_id=body.teacher_id).first()
     if not exists:
         db.add(SubjectTeacher(subject_id=subject_id, teacher_id=body.teacher_id))
-        db.commit()
+        _commit_unique(db, "The membership changed at the same time. Please try again.")
     return StandardResponse.ok(data={"message": "Teacher assigned"})
 
 
@@ -294,7 +375,7 @@ def enroll_student(
     exists = db.query(StudentSubject).filter_by(subject_id=subject_id, student_id=body.student_id).first()
     if not exists:
         db.add(StudentSubject(subject_id=subject_id, student_id=body.student_id))
-        db.commit()
+        _commit_unique(db, "The membership changed at the same time. Please try again.")
     return StandardResponse.ok(data={"message": "Student enrolled"})
 
 
@@ -323,9 +404,7 @@ def get_user_subjects(
     db: Session = Depends(get_db),
 ):
     """Subjects a teacher is assigned to / a student is enrolled in."""
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user or user.role not in MANAGEABLE_ROLES:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    user = _get_managed_user_or_404(db, user_id)
     if user.role == "teacher":
         subjects = (
             db.query(Subject)

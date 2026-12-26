@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, computed_field, field_validator
 
 
 class ChatRequest(BaseModel):
@@ -28,6 +28,12 @@ class Citation(BaseModel):
 class ChatResponse(BaseModel):
     answer_text: str
     citations: list[Citation]
+
+    @computed_field
+    @property
+    def grounded(self) -> bool:
+        """False when nothing in the selected materials backs the answer."""
+        return bool(self.citations)
 
 
 class ChatLLMOutput(BaseModel):

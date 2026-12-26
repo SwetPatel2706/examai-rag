@@ -26,7 +26,7 @@ export function FormError({ message }) {
   if (!message) return null;
   return (
     <div className="flex items-center gap-2 rounded-xl bg-error-container p-3">
-      <span className="material-symbols-outlined text-[18px] text-error">error</span>
+      <span aria-hidden="true" className="material-symbols-outlined text-[18px] text-error">error</span>
       <p className="text-error font-label-sm text-label-sm">{message}</p>
     </div>
   );
@@ -36,7 +36,7 @@ export function ActionErrorBanner({ message }) {
   if (!message) return null;
   return (
     <div className="flex items-center gap-2 rounded-xl bg-error-container p-3 mb-sp-lg">
-      <span className="material-symbols-outlined text-[18px] text-error">error</span>
+      <span aria-hidden="true" className="material-symbols-outlined text-[18px] text-error">error</span>
       <p className="text-error font-label-sm text-label-sm">{message}</p>
     </div>
   );

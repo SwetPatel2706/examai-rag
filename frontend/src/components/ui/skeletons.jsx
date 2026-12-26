@@ -148,7 +148,7 @@ export function TeacherDashboardSkeleton() {
 
 export function ChatSkeleton() {
   return (
-    <div className="flex gap-0 h-[calc(100vh-96px)] -m-margin-desktop" role="status" aria-label="Loading chat">
+    <div className="flex gap-0 h-dvh -mx-margin-mobile -mb-margin-mobile -mt-20 lg:-m-margin-desktop" role="status" aria-label="Loading chat">
       <aside className="flex-shrink-0 w-72 p-sp-md border-r border-outline-variant bg-white space-y-3" aria-hidden="true">
         <SkeletonText className="w-32" />
         {Array.from({ length: 6 }).map((_, i) => (

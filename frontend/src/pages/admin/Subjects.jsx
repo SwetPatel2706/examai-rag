@@ -196,7 +196,7 @@ export default function AdminSubjects() {
   const subjects = subjectsApi.data || [];
 
   async function handleDelete(s) {
-    const ok = window.confirm(`Delete subject "${s.name}"? Materials, quizzes, and enrollments go with it.`);
+    const ok = window.confirm(`Delete subject "${s.name}"? Its materials, quizzes and all student results go with it.`);
     if (!ok) return;
     await run(async () => {
       await deleteAdminSubject(s.id);
@@ -215,7 +215,7 @@ export default function AdminSubjects() {
             onClick={() => setDialog({ mode: 'create' })}
             className="h-10 px-6 bg-primary text-on-primary font-label-md text-label-md rounded-full flex items-center gap-2 hover:scale-95 transition-all duration-150 shadow-md"
           >
-            <span className="material-symbols-outlined text-[18px]">add</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[18px]">add</span>
             Add subject
           </button>
         )}
@@ -246,10 +246,10 @@ export default function AdminSubjects() {
                       onClick={toggle}
                       className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary/50 rounded-lg"
                     >
-                      <span className="material-symbols-outlined text-secondary text-[20px]">library_books</span>
+                      <span aria-hidden="true" className="material-symbols-outlined text-secondary text-[20px]">library_books</span>
                       <span className="font-label-md text-label-md text-on-surface truncate flex-1">{s.name}</span>
                       <span className="p-sp-xs text-outline" aria-hidden="true">
-                        <span className="material-symbols-outlined text-[18px] block">
+                        <span aria-hidden="true" className="material-symbols-outlined text-[18px] block">
                           {isExpanded ? 'expand_less' : 'chevron_right'}
                         </span>
                       </span>
@@ -261,7 +261,7 @@ export default function AdminSubjects() {
                       aria-label={`Rename ${s.name}`}
                       className="p-sp-xs rounded-lg hover:bg-surface-container text-outline hover:text-primary transition-colors opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
                     >
-                      <span className="material-symbols-outlined text-[18px]">edit</span>
+                      <span aria-hidden="true" className="material-symbols-outlined text-[18px]">edit</span>
                     </button>
                     <button
                       type="button"
@@ -270,7 +270,7 @@ export default function AdminSubjects() {
                       aria-label={`Delete ${s.name}`}
                       className="p-sp-xs rounded-lg hover:bg-error-container text-outline hover:text-error transition-colors opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
                     >
-                      <span className="material-symbols-outlined text-[18px]">delete</span>
+                      <span aria-hidden="true" className="material-symbols-outlined text-[18px]">delete</span>
                     </button>
                   </div>
                   {isExpanded && (

@@ -3,6 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { Eye, EyeOff } from 'lucide-react';
 import useAuthStore from '@/store/authStore';
 import { login } from '@/api/auth';
+import { landingPath } from '@/lib/roleHome';
 import { preloadRoleData, preloadRoute } from '@/lib/lazyRoutes';
 
 export default function Login() {
@@ -25,9 +26,7 @@ export default function Login() {
       setAuth(session.user, session.user.role, {
         accessToken: session.accessToken,
       });
-      const from = location.state?.from?.pathname;
-      const home = session.user.role === 'teacher' ? '/teacher' : session.user.role === 'admin' ? '/admin/users' : '/student';
-      const target = from?.startsWith(home) ? from : home;
+      const target = landingPath(session.user.role, location.state?.from);
       // The dashboard mounts next: kick off its route chunk + every screen
       // the role can reach while the router transitions, so the dashboard's
       // own useApi hooks hit a fresh cache (or share the in-flight request)
@@ -65,14 +64,14 @@ export default function Login() {
 
           {location.search?.includes('expired=1') && (
             <div role="alert" className="mb-sp-md p-sp-md bg-error-container text-error rounded-2xl flex items-center gap-2 font-label-md">
-              <span className="material-symbols-outlined text-[20px]">timer_off</span>
+              <span aria-hidden="true" className="material-symbols-outlined text-[20px]">timer_off</span>
               <span>Your session expired. Please log in again.</span>
             </div>
           )}
 
           {error && (
             <div role="alert" className="mb-sp-md p-sp-md bg-error-container text-error rounded-2xl flex items-center gap-2 font-label-md">
-              <span className="material-symbols-outlined text-[20px]">error</span>
+              <span aria-hidden="true" className="material-symbols-outlined text-[20px]">error</span>
               <span>{error}</span>
             </div>
           )}

@@ -125,7 +125,7 @@ function warmQuizDetail({ id }) {
 }
 
 function warmQuizResults({ id }) {
-  return warm('../api/quizzes', 'listMyAttempts', ['students', 'me', 'attempts', 'quiz', id], [{ quizId: id }], 30_000);
+  return warm('../api/quizzes', 'getLatestAttempt', ['students', 'me', 'attempts', 'quiz', id], [id], 30_000);
 }
 
 function warmFlashcards() {

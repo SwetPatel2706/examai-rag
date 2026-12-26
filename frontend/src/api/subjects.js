@@ -40,6 +40,7 @@ export function mapMaterial(m) {
     name: m.filename,
     fileType: (m.file_type || '').toUpperCase(),
     status: m.status,
+    stalled: m.stalled ?? false,
     ingestionVersion: m.ingestion_version ?? 0,
     displayName: m.display_name ?? null,
     notes: m.notes ?? null,

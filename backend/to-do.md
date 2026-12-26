@@ -1,29 +1,25 @@
 # Backend to-do / known follow-ups
 
-## Open — deferred structural work (not minimal fixes)
+## Open
 
-- **Alembic / SQLAlchemy Indexing**: Add indexes to `subject_id`, `teacher_id`
-  in `Material`, `subject_id`/`teacher_id` in `Quiz`,
-  `student_id`/`subject_id` in `Flashcard`, etc. Generate forward/downgrade
-  migrations. Verified against `migrations/versions/` — no FK index exists yet.
-- **Alembic / SQLAlchemy PK Indexes**: Remove `index=True` from UUID primary-key
-  `id` columns across `User`, `Subject`, `Material`, `Flashcard`, `Quiz` to
-  prevent redundant indexing. `index=True` remains on every PK `id` in
-  `app/models/`.
-- **User Model Unique Index and Constraints**: Supplement `User.email` with a
-  functional unique index on `lower(email)` in Postgres, and enforce role values
-  with a `CHECK` constraint.
-- **requirements.txt pinned constraints / pip-audit CI**: requires a full
-  dependency audit + pinning exercise plus a CI workflow; no `.github/` exists
-  yet. Documented as a note; not a minimal code fix.
-- **Server-side `time_limit` enforcement**: requires a `started_at` model field,
-  a new migration, and a "start quiz" endpoint. Structural addition — belongs in
-  its own task.
+- **Rate limits and ingestion locks are per process.** Correct for the one worker
+  the Dockerfile starts; more workers or instances need a shared store (Redis).
+- **Ingestion runs inside the upload request.** A restart interrupts it (the owner
+  can retry). A job queue would survive that, and would suit larger files.
+- **OpenAPI shows every response as the generic envelope.** Typed responses would
+  let the frontend generate its client.
+- **Three endpoints list materials** (`/api/materials`,
+  `/api/subjects/{id}/materials`, `/api/students/me/materials`) with the same
+  service behind them.
+- **Every request asks Supabase to verify the token.** Verifying the JWT locally
+  would save that round trip, but a revoked session would stay valid until expiry.
 
-## Done / resolved in the Level 2 cleanup (kept for history)
+## Done
 
-- ~~`update_material_status` / `MaterialNotFoundError` (tests-only dead code)~~
-  — removed in Cleanup Level 2; the `test_material_status_transitions`
-  extension was moot and removed with it.
-- ~~`app.dependency_overrides` → module-scoped fixture move~~ — completed in
-  Level 2 (`module_db_override` / shared helpers in `tests/conftest.py`).
+- ~~Redundant primary-key indexes, case-insensitive e-mail, role CHECK~~ —
+  `a4d7f1b83c96_user_constraints_and_redundant_indexes`.
+- ~~Pinned requirements and CI~~ — `requirements*.txt`, `.github/workflows/ci.yml`.
+- ~~Server-side time limit~~ — `quiz_sessions` and `session_service.py`.
+- ~~Unused `update_material_status` / `MaterialNotFoundError`~~ — removed.
+- ~~Shared test fixtures~~ — `tests/conftest.py`.
+- ~~Foreign-key indexes~~ — added in `c3e8f0a2d6b9_ordering_and_fk_indexes`.

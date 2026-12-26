@@ -1,3 +1,12 @@
-in student resourcse/material page the default option in course is ALL which should show all teaches and when a course/subject is selected/filtered only the teachers of that subject should apper in the FILTER BY TEACHER section
+# Frontend to-do / known follow-ups
 
-in sidebar when an option is slected, instead of just that being selected/higligted in the sidebar, the Home also stays highlighted
+## Open
+
+- **Icon font** loads from Google Fonts. Icons stay blank without internet access
+  (the layout no longer shifts). Self-hosting would fix that for offline demos.
+
+## Done
+
+- ~~Icon names read out by screen readers~~ — `aria-hidden` on every icon span
+- ~~Resources: "Filter by Teacher" lists only the selected course's teachers~~
+- ~~Sidebar: Home stayed highlighted on other pages~~

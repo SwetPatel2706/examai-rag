@@ -1,4 +1,3 @@
-import os
 import argparse
 import asyncio
 import datetime
@@ -28,35 +27,21 @@ from app.seed_data import (
     FLASHCARD_DECKS,
 )
 
-# ---------------------------------------------------------------------------
-# Seed credential — resolved from the environment; falls back to the well-known
-# demo value (Password123!) only for non-production environments.  Production
-# must set SEED_PASSWORD explicitly; the seeder refuses to run so that a bare
-# hard-coded string never reaches a live Supabase tenant.  Resolution is
-# deferred to call time (not import time) so importing app.seed never raises.
-# ---------------------------------------------------------------------------
-def resolve_seed_password() -> str:
-    """Return the seed password used for accounts without an explicit one.
+# The dataset's e-mail addresses are public, so a built-in password would be a
+# working login for every seeded account, including the admin.
+MIN_SEED_PASSWORD_LENGTH = 10
+_PUBLISHED_PASSWORDS = {"password123!"}  # the fallback older versions used
 
-    Uses ``SEED_PASSWORD`` when set; otherwise falls back to the built-in demo
-    password (Password123!) for local/development use, unless ``APP_ENV`` is
-    ``production``, in which case the seeder refuses to run.
-    """
-    env_password = os.environ.get("SEED_PASSWORD", "")
-    if env_password:
-        return env_password
-    if settings.APP_ENV == "production":
+
+def resolve_seed_password() -> str:
+    """Return ``SEED_PASSWORD`` (environment or .env.local), or refuse to run."""
+    password = settings.SEED_PASSWORD or ""
+    if len(password) < MIN_SEED_PASSWORD_LENGTH or password.lower() in _PUBLISHED_PASSWORDS:
         raise RuntimeError(
-            "SEED_PASSWORD env var is required when APP_ENV=production. "
-            "Refusing to seed a live Supabase tenant with the built-in demo password."
+            f"Set SEED_PASSWORD (environment or .env.local) to a private password of at least "
+            f"{MIN_SEED_PASSWORD_LENGTH} characters. The old built-in demo password is not accepted."
         )
-    print(
-        "[seed] WARNING: SEED_PASSWORD env var not set — using built-in demo "
-        "password (local/development only). Set SEED_PASSWORD before seeding a "
-        "production environment.",
-        file=sys.stderr,
-    )
-    return "Password123!"
+    return password
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -101,9 +86,10 @@ def _reconcile_quiz_questions(quiz_topic: str, existing: list, incoming: list[di
             existing_q.correct_option = q_data.get("correct_option", existing_q.correct_option)
             existing_q.topic_tag = q_data.get("topic_tag", existing_q.topic_tag)
             existing_q.difficulty = q_data.get("difficulty", existing_q.difficulty)
+            existing_q.position = index
             result.append(existing_q)
         else:
-            result.append(QuizQuestion(seed_key=key, **q_data))
+            result.append(QuizQuestion(seed_key=key, position=index, **q_data))
     return result
 
 
@@ -135,13 +121,17 @@ def apply_quiz_updates(quiz: "Quiz", quiz_data: dict) -> None:
     quiz.questions = _reconcile_quiz_questions(quiz.topic, quiz.questions, quiz_data["questions"])
 
 
-async def provision_user(db: Session, email: str, name: str, role: str, password: str) -> User:
+async def provision_user(db: Session, email: str, name: str, role: str, password: str, *, reset_password: bool = False) -> User:
     """Create the Supabase Auth user if needed, then create/update the local
-    profile. Returns the local DB user (the auth and DB records share the id)."""
+    profile. Returns the local DB user (the auth and DB records share the id).
+    An existing account keeps its password unless ``reset_password`` is set."""
     email_lower = email.lower().strip()
     sb_user = await supabase_auth._admin_get_user_by_email(email_lower)
     if not sb_user:
         sb_user = await supabase_auth.admin_create_user(email_lower, password)
+    elif reset_password:
+        await supabase_auth.admin_set_password(sb_user["id"], password)
+        print(f"Reset the password of {email_lower}")
     sb_uid = uuid.UUID(sb_user["id"])
     db_user = db.query(User).filter(User.id == sb_uid).first()
     if not db_user:
@@ -186,7 +176,7 @@ def seed_rag_content(db: Session, materials_by_filename: dict[str, tuple[Materia
             {"text": paragraph, "metadata": {"source_locator": {"type": "page", "value": i + 1}}}
             for i, paragraph in enumerate(mat_data["content"])
         ]
-        chunks = chunk_documents(documents, file_type="pdf")
+        chunks = chunk_documents(documents, file_type="pdf", token_counts=embedder.token_counts)
         if not chunks:
             print(f"  Skipping {filename}: no chunks produced")
             continue
@@ -222,7 +212,7 @@ def seed_rag_content(db: Session, materials_by_filename: dict[str, tuple[Materia
 
 # ── Main seed flow ────────────────────────────────────────────────────────────
 
-async def seed_data(with_rag: bool = False):
+async def seed_data(with_rag: bool = False, reset_passwords: bool = False):
     db: Session = SessionLocal()
     try:
         print("Starting seeding process...")
@@ -232,7 +222,7 @@ async def seed_data(with_rag: bool = False):
         # 1. Provision all users (admins + teachers + students) in Supabase Auth + local DB.
         users = {}
         for u in ADMINS + TEACHERS + STUDENTS:
-            user = await provision_user(db, u["email"], u["name"], u.get("role", "student"), u.get("password", seed_password))
+            user = await provision_user(db, u["email"], u["name"], u.get("role", "student"), seed_password, reset_password=reset_passwords)
             users[u["email"]] = user
         db.commit()
 
@@ -266,9 +256,13 @@ async def seed_data(with_rag: bool = False):
         for i, mat in enumerate(MATERIALS):
             subject = subjects[mat["subject"]]
             teacher = users[mat["teacher"]]
-            material = db.query(Material).filter_by(
-                subject_id=subject.id, teacher_id=teacher.id, filename=mat["filename"]
-            ).first()
+            # Its own teacher first, but an admin may have transferred it.
+            material = (
+                db.query(Material)
+                .filter_by(subject_id=subject.id, filename=mat["filename"])
+                .order_by((Material.teacher_id == teacher.id).desc(), Material.uploaded_at)
+                .first()
+            )
             if not material:
                 material = Material(
                     subject_id=subject.id,
@@ -296,9 +290,12 @@ async def seed_data(with_rag: bool = False):
         for i, quiz_data in enumerate(QUIZZES):
             subject = subjects[quiz_data["subject"]]
             teacher = users[quiz_data["teacher"]]
-            quiz = db.query(Quiz).filter_by(
-                subject_id=subject.id, teacher_id=teacher.id, topic=quiz_data["topic"]
-            ).first()
+            quiz = (
+                db.query(Quiz)
+                .filter_by(subject_id=subject.id, topic=quiz_data["topic"])
+                .order_by((Quiz.teacher_id == teacher.id).desc(), Quiz.created_at)
+                .first()
+            )
             if not quiz:
                 quiz = Quiz(
                     subject_id=subject.id,
@@ -310,7 +307,7 @@ async def seed_data(with_rag: bool = False):
                     created_at=now - datetime.timedelta(days=21 - min(18, i * 2)),
                 )
                 quiz.questions = [
-                    QuizQuestion(seed_key=_question_seed_key(quiz_data["topic"], i), **q)
+                    QuizQuestion(seed_key=_question_seed_key(quiz_data["topic"], i), position=i, **q)
                     for i, q in enumerate(quiz_data["questions"])
                 ]
                 db.add(quiz)
@@ -391,8 +388,8 @@ async def seed_data(with_rag: bool = False):
                 created_at=now - datetime.timedelta(days=deck_data["days_ago"]),
             )
             deck.cards = [
-                Flashcard(front=c["front"], back=c["back"], mastery_state=c["mastery_state"])
-                for c in deck_data["cards"]
+                Flashcard(position=i, front=c["front"], back=c["back"], mastery_state=c["mastery_state"])
+                for i, c in enumerate(deck_data["cards"])
             ]
             db.add(deck)
             decks_created += 1
@@ -432,8 +429,13 @@ def main():
         action="store_true",
         help="Also embed synthetic material content into Qdrant so Chat answers and Flashcard generation work end-to-end.",
     )
+    parser.add_argument(
+        "--reset-passwords",
+        action="store_true",
+        help="Also set SEED_PASSWORD on seeded accounts that already exist (otherwise they keep their password).",
+    )
     args = parser.parse_args()
-    asyncio.run(seed_data(with_rag=args.with_rag))
+    asyncio.run(seed_data(with_rag=args.with_rag, reset_passwords=args.reset_passwords))
 
 
 if __name__ == "__main__":

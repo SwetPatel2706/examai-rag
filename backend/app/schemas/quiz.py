@@ -1,12 +1,15 @@
 import datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 QuizSource = Literal["manual", "ai_generated"]
 QuizStatus = Literal["draft", "published"]
 QuizDifficulty = Literal["easy", "medium", "hard"]
+
+# Trimmed before the length check, so whitespace-only topics are rejected.
+Topic = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
 MIN_OPTIONS = 2
 MAX_OPTIONS = 8
@@ -49,22 +52,30 @@ class QuizQuestionInput(BaseModel):
 
 class QuizCreateRequest(BaseModel):
     subject_id: UUID
-    topic: str = Field(min_length=1, max_length=200)
+    topic: Topic
     source: QuizSource = "manual"
     time_limit_seconds: int | None = Field(default=None, ge=1, le=10800)
     questions: list[QuizQuestionInput] = Field(min_length=1, max_length=50)
 
 
 class QuizUpdateRequest(BaseModel):
-    topic: str | None = Field(default=None, min_length=1, max_length=200)
+    topic: Topic | None = None
     time_limit_seconds: int | None = Field(default=None, ge=1, le=10800)
     questions: list[QuizQuestionInput] | None = Field(default=None, min_length=1, max_length=50)
+
+    @field_validator("topic", mode="after")
+    @classmethod
+    def topic_cannot_be_cleared(cls, value: str | None) -> str:
+        # Runs only when the client sent the field; omitting it is fine.
+        if value is None:
+            raise ValueError("topic cannot be null")
+        return value
 
 
 class QuizGenerateRequest(BaseModel):
     subject_id: UUID
     material_ids: list[UUID] = Field(min_length=1, max_length=50)
-    topic: str = Field(min_length=1, max_length=200)
+    topic: Topic
     question_count: int = Field(default=10, ge=1, le=30)
 
 
@@ -159,8 +170,19 @@ class QuizStudentDetailOut(BaseModel):
     source: QuizSource
     status: QuizStatus
     time_limit_seconds: int | None = None
+    question_count: int = 0
     created_at: datetime.datetime
-    questions: list[QuizQuestionStudentOut]
+    # Questions stay empty until the student starts: reading them first would
+    # sidestep both the time limit and the rule that a seen quiz is frozen.
+    started: bool = False
+    questions: list[QuizQuestionStudentOut] = Field(default_factory=list)
+
+
+class QuizSessionOut(QuizStudentDetailOut):
+    """A started quiz: the questions plus what is needed to resume it."""
+
+    answers: dict[str, str] = Field(default_factory=dict)
+    seconds_left: int | None = None  # None for an untimed quiz
 
 
 class QuizDraftQuestionOut(BaseModel):
@@ -183,6 +205,10 @@ class QuizGenerateResponse(BaseModel):
 class QuizAttemptCreateRequest(BaseModel):
     quiz_id: UUID
     answers: dict[UUID, str] = Field(default_factory=dict, max_length=100)
+
+
+class QuizProgressRequest(BaseModel):
+    answers: dict[UUID, str] = Field(max_length=100)
 
 
 class WeakTopicOut(BaseModel):
